@@ -44,7 +44,7 @@ import ComicFixtures
     }
     func open(_ name: String = "A 1.cbz") async throws {
         model.open(folder.appendingPathComponent(name))
-        try await wait("open") { model.comic?.title == String(name.dropLast(4)) && !model.isOpening && model.loader?.page(model.page) != nil }
+        try await wait("open") { model.comic?.title == String(name.dropLast(4)) && !model.isOpening && model.loader?.page(model.page) != nil && view.viewport.pageSize != .zero }   // and on screen
     }
     func start() async throws {
         try await open(); key("p")
