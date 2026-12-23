@@ -2,5 +2,8 @@
 build/
 TestComics/
 .DS_Store
-Models/
 Spike/
+# The panel detector as its author published it is kept; what the build makes of it is not.
+Models/*
+!Models/rfdetr/
+*.mlmodelc

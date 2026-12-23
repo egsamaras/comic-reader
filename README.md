@@ -4,11 +4,19 @@
 
 A native macOS reader for `.cbz`, `.cbr` and `.cb7` comics that can take you through a page panel by panel. It finds the panels itself, on your Mac; nothing is sent anywhere. There is no library: open comics from Finder.
 
+![Panel mode: one panel fills the window and the rest of the page is dimmed](docs/panel-mode.png)
+
 - **Panel mode** (P) steps through the panels in reading order. Pages without clear panels are read in two halves, and covers are shown whole. Any page can be corrected by hand (E).
 - **Trackpad first:** swipe to turn, pinch to zoom, two pages side by side (D), rotate (R).
 - **Quick to open:** pages are read straight from the archive, and nothing is unpacked to disk.
 - **Text on the page** can be selected and copied.
 - **Finder** shows covers as thumbnails and in the space-bar preview.
+
+| Two pages side by side | The panel editor |
+|---|---|
+| ![Two facing pages](docs/two-pages.png) | ![A page with its four panels outlined and numbered](docs/panel-editor.png) |
+
+The comic in these pictures, *The Lamp Keeper*, is drawn by `scripts/make-sample.swift`.
 
 This is a personal project, made for left-to-right comics on one Mac. It comes with no comics, and there is no ready-made download: you build it yourself.
 
@@ -16,15 +24,15 @@ This is a personal project, made for left-to-right comics on one Mac. It comes w
 
 Needs macOS 27 and Xcode 27. Everything runs from the command line. To start:
 
-    scripts/get-model.sh
     scripts/build-app.sh
 
 | Command | What it does |
 |---|---|
-| `scripts/get-model.sh` | Downloads the panel detector (58 MB) and checks it |
 | `scripts/build-app.sh` | Builds and signs `build/Comic Reader.app` |
 | `scripts/test.sh` | Runs every unit test |
 | `swift scripts/make-icon.swift Resources/AppIcon.icns` | Draws the app icon again, after changing the script |
+| `swift scripts/make-sample.swift <folder>` | Draws the sample comic again |
+| `scripts/get-model.sh` | Checks the panel detector, and downloads it again if it is missing or damaged |
 | `scripts/launch-test.sh <data folder> [comic]` | Opens the built app with throwaway data |
 | `swift run -c release comictool` | Lists the developer tool's commands |
 
@@ -33,7 +41,7 @@ To install, drag `build/Comic Reader.app` into Applications and open it once. Th
 - **Default app:** macOS normally picks Comic Reader for `.cbz`, `.cbr` and `.cb7` by itself. If another app still opens them, use Comic Reader > Settings > Open Comics With Comic Reader; macOS asks you to confirm.
 - **Thumbnails and space-bar preview:** these come with the app. If another comic app has its own, macOS may keep using that one. Turn the other one off in System Settings > General > Login Items & Extensions > Quick Look, then log out and in.
 
-The panel detector is not in this repository. The build expects it in `Models/rfdetr/`, where `get-model.sh` puts it.
+The panel detector (58 MB) is in `Models/rfdetr/`, unchanged from [its own page](https://huggingface.co/forkger/manga-panel-rfdetr).
 
 With an "Apple Development" certificate in the keychain the build is signed with it and macOS remembers the Downloads permission. Without one, macOS may ask again after each rebuild.
 
@@ -92,4 +100,4 @@ One: the panel detection model, [Manga Panel Detector](https://huggingface.co/fo
 
 ## Licence
 
-The code is under the [MIT licence](LICENSE). The panel detector is a separate download under Apache-2.0.
+The code is under the [MIT licence](LICENSE). The panel detector in `Models/rfdetr/` is somebody else's work, under Apache-2.0; its [licence](Models/rfdetr/LICENSE) and [notice](Models/rfdetr/NOTICE) must stay with it.
