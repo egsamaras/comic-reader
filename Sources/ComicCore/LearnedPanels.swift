@@ -1,0 +1,254 @@
+import Foundation
+import CoreML
+import CoreVideo
+import CoreGraphics
+import CoreText
+
+/// Turns raw boxes from any learned detector into a result safe to read by.
+public enum PanelCleanup {
+    public struct Box: Codable, Sendable { public var rect: CGRect; public var score: Double; public init(rect: CGRect, score: Double) { self.rect = rect; self.score = score } }
+
+    public static func clean(_ raw: [Box], text: [CGRect] = [], threshold: Double, image: CGImage, fillGaps: Bool = true) -> PanelResult {
+        let page = CGRect(x: 0, y: 0, width: 1, height: 1)
+        var kept: [Box] = []
+        for b in raw.sorted(by: { $0.score > $1.score }) where b.score >= threshold {
+            let r = b.rect.intersection(page)
+            guard !r.isNull, r.area > 0.008, r.width > 0.05, r.height > 0.03, !kept.contains(where: { $0.rect.iou(r) > 0.6 }) else { continue }
+            kept.append(Box(rect: r, score: b.score))
+        }
+        kept = joinHalves(kept)
+        // A box that is just several others joined together adds nothing.
+        kept = kept.enumerated().filter { i, b in
+            let inside = kept.enumerated().filter { $0.offset != i && $0.element.rect.fraction(inside: b.rect) > 0.85 }.map(\.element.rect)
+            return inside.count < 2 || inside.reduce(0) { $0 + $1.area } < 0.75 * b.rect.area
+        }.map(\.element)
+        let insets = likelyInsets(raw, in: kept, below: threshold, image: image)
+        let plain = finish(kept.map(\.rect) + insets, text: text, lowest: kept.map(\.score).min() ?? 0, sure: sure, image: image)
+        // Only a page that would be shown whole is given a second chance, so filling gaps cannot spoil one that was right.
+        guard fillGaps, !plain.confident, let gap = gap(in: kept.map(\.rect), image: image),
+              // A space mostly taken up by lettering is an article or a credits block, not a picture.
+              text.reduce(0, { $0 + $1.overlap(gap) }) < 0.5 * gap.area else { return plain }
+        // Weak scores are forgiven only when the model itself faintly saw a panel in that very place.
+        let seen = raw.contains { $0.rect.iou(gap) > 0.7 }
+        var filled = finish(kept.map(\.rect) + insets + [gap], text: text, lowest: kept.map(\.score).min()!, sure: seen ? sureBesideGap : sure, guessed: true, image: image)
+        filled.note += seen ? ", gap filled (faintly seen)" : ", gap filled"
+        return filled.confident && isTidy(filled.panels) ? filled : plain
+    }
+
+    /// Side by side with at most a sliver shared, or one inside the other. Panels that cut across each other mean the page was misread.
+    static func isTidy(_ panels: [CGRect]) -> Bool {
+        panels.indices.allSatisfy { i in panels.indices.allSatisfy { j in
+            let a = panels[i], b = panels[j], shared = a.overlap(b) / min(a.area, b.area)
+            return i >= j || shared < 0.15 || shared > 0.9
+        } }
+    }
+
+    /// Splits, grows and trims the boxes until they are fit to read by, and decides whether they can be trusted.
+    private static func finish(_ found: [CGRect], text: [CGRect], lowest: Double, sure: Double, guessed: Bool = false, image: CGImage) -> PanelResult {
+        let page = CGRect(x: 0, y: 0, width: 1, height: 1)
+        var rects = GutterDetector.split(found, text: text, image: image)
+        // Balloons and captions poking out of a panel, or sitting just outside one, are shown with it.
+        var lost = 0.0
+        for t in text + GutterDetector.strays(outside: rects, image: image) where !rects.isEmpty && !rects.contains(where: { t.fraction(inside: $0) > 0.92 }) {
+            func gap(_ p: CGRect) -> CGFloat { max(0, p.minX - t.maxX, t.minX - p.maxX) + max(0, p.minY - t.maxY, t.minY - p.maxY) }
+            // Taking it in must not make the panel swell over its neighbours, as a heading across a whole row would.
+            func swells(_ i: Int) -> Bool {
+                let bigger = rects[i].union(t)
+                return rects.indices.contains { $0 != i && rects[$0].fraction(inside: rects[i]) < 0.8 && bigger.overlap(rects[$0]) - rects[i].overlap(rects[$0]) > 0.12 * rects[$0].area }
+            }
+            // A block of text as big as the picture beside it is an article, not a caption.
+            let near = rects.indices.filter { gap(rects[$0]) < 0.05 && !swells($0) && rects[$0].union(t).area < 1.6 * rects[$0].area }
+            if let i = near.max(by: { (t.overlap(rects[$0]), -gap(rects[$0])) < (t.overlap(rects[$1]), -gap(rects[$1])) }) { rects[i] = rects[i].union(t).intersection(page) }
+            else { lost = max(lost, t.area * (1 - (rects.map { t.fraction(inside: $0) }.max() ?? 0))) }
+        }
+        rects = GutterDetector.growToGutters(rects, image: image)
+        // Trimming must not leave art out: a little of the neighbour in view is better than a strip of the page nobody sees.
+        let trimmed = trimCovered(rects)
+        func shown(_ t: CGRect, _ r: [CGRect]) -> CGFloat { r.map { t.fraction(inside: $0) }.max() ?? 0 }
+        if uncovered(trimmed, image) < uncovered(rects, image) + 0.02, text.allSatisfy({ shown($0, trimmed) > min(0.9, shown($0, rects) - 0.05) }) { rects = trimmed }
+        let panels = PanelOrder.sort(rects)
+        let missed = uncovered(panels, image)
+        // When one "panel" is the page itself, the others lie on it. Splash first and then the insets only makes sense when they are all low on the page.
+        let pageItself = panels.contains { p in p.area > 0.75 && panels.contains { $0 != p && $0.fraction(inside: p) > 0.8 && $0.minY < 0.6 } }
+        let ok = panels.count >= 2 && missed < 0.06 && lost < 0.01 && !pageItself && (lowest >= sure || !guessed && panels.count >= 4 && lowest >= sureWhenComplete && missed < 0.02 && isTidy(panels))
+        return PanelResult(panels: panels, confident: ok, note: String(format: "missed %.2f stray %.3f lowest score %.2f", missed, lost, lowest))
+    }
+
+    /// If the model is less sure than this about any panel, the whole page is shown.
+    static let sure = 0.7
+    /// The same when four or more panels fit together and leave nothing of the page over, which wrong ones hardly ever do. Not used beside a filled gap, which would always fit. Two or three doubtful ones are more often a cover or a page of credits.
+    static let sureWhenComplete = 0.5
+    /// The same on a page completed by filling a gap where the model had faintly seen a panel.
+    static let sureBesideGap = 0.55
+
+    /// The one place on the page with room for a missing panel: the largest empty box between the panels found, if it is full of art.
+    static func gap(in panels: [CGRect], image: CGImage) -> CGRect? {
+        guard panels.count >= 2, let r = PageRaster(image, longest: 300) else { return nil }
+        let ground = r.mask(r.edgeColour, tolerance: 34), white = r.mask((252, 252, 252), tolerance: 30), w = r.width, h = r.height
+        // Ink counted from the top left corner, so any box can be measured at once.
+        var sum = [Int](repeating: 0, count: (w + 1) * (h + 1))
+        for y in 0..<h { for x in 0..<w { sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + sum[(y + 1) * (w + 1) + x] - sum[y * (w + 1) + x] + (ground[y * w + x] || white[y * w + x] ? 0 : 1) } }
+        func ink(_ q: CGRect) -> Double {
+            let x0 = Int((q.minX * Double(w)).rounded()), x1 = Int((q.maxX * Double(w)).rounded()), y0 = Int((q.minY * Double(h)).rounded()), y1 = Int((q.maxY * Double(h)).rounded())
+            guard x1 > x0, y1 > y0 else { return 0 }
+            return Double(sum[y1 * (w + 1) + x1] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0] + sum[y0 * (w + 1) + x0]) / Double((x1 - x0) * (y1 - y0))
+        }
+        let xs = ([0, 1] + panels.flatMap { [$0.minX, $0.maxX] }).sorted(), ys = ([0, 1] + panels.flatMap { [$0.minY, $0.maxY] }).sorted()
+        var best: CGRect?
+        for x0 in xs { for x1 in xs where x1 - x0 > 0.15 { for y0 in ys { for y1 in ys where y1 - y0 > 0.08 {
+            let q = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+            if q.area > max(0.04, best?.area ?? 0), panels.allSatisfy({ let o = q.intersection($0); return o.isNull || min(o.width, o.height) < 0.02 }) { best = q }
+        } } } }
+        guard var q = best else { return nil }
+        // Leave out the gutters and margins round it.
+        let step = 1 / Double(max(w, h))
+        while q.width > 0.1, ink(CGRect(x: q.minX, y: q.minY, width: 2 * step, height: q.height)) < 0.05 { q.origin.x += step; q.size.width -= step }
+        while q.width > 0.1, ink(CGRect(x: q.maxX - 2 * step, y: q.minY, width: 2 * step, height: q.height)) < 0.05 { q.size.width -= step }
+        while q.height > 0.05, ink(CGRect(x: q.minX, y: q.minY, width: q.width, height: 2 * step)) < 0.05 { q.origin.y += step; q.size.height -= step }
+        while q.height > 0.05, ink(CGRect(x: q.minX, y: q.maxY - 2 * step, width: q.width, height: 2 * step)) < 0.05 { q.size.height -= step }
+        return q.width > 0.15 && q.height > 0.08 && q.area > 0.04 && ink(q) > 0.4 ? q : nil
+    }
+
+    /// Where neighbours cover the whole of one side of a panel, that side belongs to them: pull the panel's edge back to theirs.
+    static func trimCovered(_ rects: [CGRect]) -> [CGRect] {
+        func along(_ r: CGRect, _ vertical: Bool) -> (CGFloat, CGFloat) { vertical ? (r.minY, r.maxY) : (r.minX, r.maxX) }
+        var out = rects
+        for i in rects.indices { for vertical in [true, false] { for low in [true, false] {
+            let p = out[i], (a, b) = along(p, vertical), (c, d) = along(p, !vertical)
+            // A picture lying on top of others is shown whole.
+            if rects.indices.reduce(0, { $1 == i ? $0 : $0 + rects[$1].overlap(rects[i]) }) > 0.75 * rects[i].area { continue }
+            // Others reaching this side without going as far as the middle.
+            let over = rects.indices.filter { j in
+                let (e, f) = along(rects[j], vertical)
+                return j != i && rects[j].overlap(p) > 0 && (low ? e < a + 0.02 && f < (a + b) / 2 : f > b - 0.02 && e > (a + b) / 2)
+            }.map { rects[$0] }
+            var covered: CGFloat = 0, reach = c
+            for (e, f) in over.map({ along($0, !vertical) }).sorted(by: { $0.0 < $1.0 }) { covered += max(0, min(f, d) - max(e, reach)); reach = max(reach, f) }
+            guard covered > 0.85 * (d - c) else { continue }
+            let edge = low ? over.map { along($0, vertical).1 }.min()! : over.map { along($0, vertical).0 }.max()!
+            let (x, y) = low ? (max(a, edge), b) : (a, min(b, edge))
+            out[i] = vertical ? CGRect(x: p.minX, y: x, width: p.width, height: y - x) : CGRect(x: x, y: p.minY, width: y - x, height: p.height)
+        } } }
+        return out
+    }
+
+    /// One panel sometimes comes back as two overlapping parts of the same width or height. Separate panels hardly ever overlap like that.
+    static func joinHalves(_ boxes: [Box]) -> [Box] {
+        var boxes = boxes
+        while true {
+            var pair: (Int, Int)?
+            for i in boxes.indices { for j in boxes.indices where j > i && min(boxes[i].score, boxes[j].score) < 0.8 {
+                let a = boxes[i].rect, b = boxes[j].rect, shared = a.overlap(b) / min(a.area, b.area)
+                func along(_ a0: CGFloat, _ a1: CGFloat, _ b0: CGFloat, _ b1: CGFloat) -> CGFloat { (min(a1, b1) - max(a0, b0)) / (max(a1, b1) - min(a0, b0)) }
+                if shared > 0.15, shared < 0.8, max(along(a.minX, a.maxX, b.minX, b.maxX), along(a.minY, a.maxY, b.minY, b.maxY)) > 0.9 { pair = pair ?? (i, j) }
+            } }
+            guard let (i, j) = pair else { return boxes }
+            boxes[i] = Box(rect: boxes[i].rect.union(boxes[j].rect), score: max(boxes[i].score, boxes[j].score))
+            boxes.remove(at: j)
+        }
+    }
+
+    /// Insets the model half noticed, kept only when the page really has straight edges where it said.
+    static func likelyInsets(_ raw: [Box], in kept: [Box], below threshold: Double, image: CGImage) -> [CGRect] {
+        let maybe = raw.filter { b in
+            b.score < threshold && b.score >= 0.2 && b.rect.area > 0.012 && b.rect.width > 0.08 && b.rect.height > 0.05
+                // Clear of its parent's own edges: a straight line right across a panel is usually a wall or a window.
+                && kept.contains { $0.rect.insetBy(dx: 0.006, dy: 0.006).contains(b.rect) && b.rect.area < 0.5 * $0.rect.area }
+                && kept.allSatisfy { b.rect.fraction(inside: $0.rect) > 0.95 || b.rect.overlap($0.rect) < 0.05 * min(b.rect.area, $0.rect.area) }
+        }.sorted { $0.score > $1.score }
+        guard !maybe.isEmpty, let r = PageRaster(image, longest: 900) else { return [] }
+        var out: [CGRect] = []
+        for b in maybe where !out.contains(where: { $0.overlap(b.rect) > 0 }) && r.framed(b.rect) { out.append(b.rect) }
+        return out
+    }
+
+    /// Share of the page's art lying outside every panel. This is what stops panel mode silently skipping something.
+    static func uncovered(_ panels: [CGRect], _ image: CGImage) -> Double {
+        guard let r = PageRaster(image, longest: 300) else { return 1 }
+        let mask = r.mask(r.edgeColour, tolerance: 34), white = r.mask((252, 252, 252), tolerance: 30)
+        var ink = 0, out = 0
+        for y in 0..<r.height { for x in 0..<r.width where !mask[y * r.width + x] && !white[y * r.width + x] {
+            ink += 1
+            let p = CGPoint(x: (Double(x) + 0.5) / Double(r.width), y: (Double(y) + 0.5) / Double(r.height))
+            if !panels.contains(where: { $0.insetBy(dx: -0.012, dy: -0.012).contains(p) }) { out += 1 }
+        } }
+        return ink > 0 ? Double(out) / Double(ink) : 0
+    }
+}
+
+/// RF-DETR panel detector (forkger, Apache-2.0) through Core ML.
+public final class ModelDetector: @unchecked Sendable {   // MLModel predictions are thread-safe
+    private let model: MLModel
+    private static let side = 576
+
+    public init(package: URL, units: MLComputeUnits = .all) throws {
+        let c = MLModelConfiguration()
+        c.computeUnits = units
+        model = try MLModel(contentsOf: package.pathExtension == "mlmodelc" ? package : MLModel.compileModel(at: package), configuration: c)
+    }
+
+    /// Everything the model proposes, as panels and as speech or caption boxes.
+    public func boxes(_ image: CGImage) throws -> (panels: [PanelCleanup.Box], text: [PanelCleanup.Box]) {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, Self.side, Self.side, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
+        guard let buffer else { throw ComicError.unreadable("no memory for the detector") }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let c = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: Self.side, height: Self.side, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+        c.interpolationQuality = .high
+        c.draw(image, in: CGRect(x: 0, y: 0, width: Self.side, height: Self.side))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+
+        let out = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: buffer)]))
+        let arrays = out.featureNames.compactMap { out.featureValue(for: $0)?.multiArrayValue }
+        guard let dets = arrays.first(where: { $0.shape.last == 4 }), let logits = arrays.first(where: { $0.shape.last == 5 }) else { throw ComicError.unsupported("unexpected detector output") }
+        var found: [[PanelCleanup.Box]] = [[], []]
+        for i in 0..<dets.shape[1].intValue {
+            func d(_ k: Int) -> Double { dets[[0, i, k] as [NSNumber]].doubleValue }
+            for kind in 0...1 {   // channel 1 is panel, 2 is text
+                let score = 1 / (1 + exp(-logits[[0, i, kind + 1] as [NSNumber]].doubleValue))
+                if score > 0.2 { found[kind].append(.init(rect: CGRect(x: d(0) - d(2) / 2, y: d(1) - d(3) / 2, width: d(2), height: d(3)), score: score)) }
+            }
+        }
+        return (found[0], found[1])
+    }
+
+    public func detect(_ image: CGImage, threshold: Double = 0.5) throws -> PanelResult {
+        let b = try boxes(image)
+        var r = PanelCleanup.clean(b.panels, text: b.text.filter { $0.score > 0.5 }.map(\.rect), threshold: threshold, image: image)
+        if r.steps.isEmpty {
+            r.closeUps = CloseUp.parts(panels: b.panels, text: b.text, image: image)
+            r.shape = CGSize(width: image.width, height: image.height)
+        }
+        return r
+    }
+}
+
+/// Draws numbered outlines over a page, for looking at results.
+public enum PanelDebug {
+    public static func draw(_ result: PanelResult, on image: CGImage, longest: Int = 1100, title: String = "") -> CGImage {
+        let k = min(1, CGFloat(longest) / CGFloat(max(image.width, image.height))), w = CGFloat(image.width) * k, h = CGFloat(image.height) * k
+        let c = CGContext(data: nil, width: Int(w), height: Int(h), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.interpolationQuality = .high
+        c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let colour = result.steps.isEmpty ? CGColor(red: 1, green: 0.55, blue: 0, alpha: 1) : CGColor(red: 0, green: 0.85, blue: 0.2, alpha: 1)
+        for (i, p) in result.panels.enumerated() {
+            let r = CGRect(x: p.minX * w, y: (1 - p.maxY) * h, width: p.width * w, height: p.height * h)
+            c.setStrokeColor(CGColor(gray: 0, alpha: 1)); c.setLineWidth(9); c.stroke(r.insetBy(dx: 3, dy: 3))
+            c.setStrokeColor(colour); c.setLineWidth(5); c.stroke(r.insetBy(dx: 3, dy: 3))
+            label("\(i + 1)", CGPoint(x: r.midX, y: r.midY), 54, colour, c)
+        }
+        let verdict = result.steps.isEmpty ? "WHOLE PAGE" : "\(result.panels.count) panels"
+        label("\(title) \(verdict)", CGPoint(x: w / 2, y: 18), 22, CGColor(gray: 1, alpha: 1), c)
+        return c.makeImage()!
+    }
+    private static func label(_ s: String, _ p: CGPoint, _ size: CGFloat, _ colour: CGColor, _ c: CGContext) {
+        let f = CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.init(kCTFontAttributeName as String): f, .init(kCTForegroundColorAttributeName as String): colour]))
+        let b = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
+        c.setFillColor(CGColor(gray: 0, alpha: 0.75))
+        c.fill(CGRect(x: p.x - b.width / 2 - 8, y: p.y - size * 0.55, width: b.width + 16, height: size * 1.1))
+        c.textPosition = CGPoint(x: p.x - b.width / 2, y: p.y - size * 0.35)
+        CTLineDraw(line, c)
+    }
+}

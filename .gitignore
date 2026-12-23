@@ -1,0 +1,6 @@
+.build/
+build/
+TestComics/
+.DS_Store
+Models/
+Spike/

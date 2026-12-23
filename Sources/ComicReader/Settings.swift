@@ -1,0 +1,106 @@
+import SwiftUI
+import ComicCore
+import UniformTypeIdentifiers
+
+/// How a comic that has not been read before opens. One that has keeps its own way.
+enum NewComic: String, CaseIterable {
+    case asLast, off, on
+    func choose(_ last: Bool) -> Bool { switch self { case .asLast: last; case .off: false; case .on: true } }
+}
+
+enum Prefs {
+    /// Launched with throwaway data (scripts/launch-test.sh), which must not show up among the real recent comics.
+    static let isTestRun = ProcessInfo.processInfo.environment["COMICREADER_DATA"] != nil
+    static let recents = isTestRun ? "recentComicsTest" : "recentComics"
+    static let swipeAnimation = "swipeAnimation", swipeSensitivity = "swipeSensitivity", scrollSpeed = "scrollSpeed",
+               panelAnimation = "panelAnimation", panelDim = "panelDim", panelWholeFirst = "panelWholeFirst", closeUp = "closeUpWithoutPanels",
+               fit = "newComicFit", pages = "newComicPages", panels = "newComicPanels", background = "background", selectText = "selectText"
+    static let defaults: [String: any Sendable] = [
+        swipeAnimation: true, swipeSensitivity: 1.0, scrollSpeed: 1.0, panelAnimation: true, panelDim: 0.6, panelWholeFirst: false, closeUp: true,
+        fit: FitMode.page.rawValue, pages: NewComic.asLast.rawValue, panels: NewComic.asLast.rawValue, background: "141414", selectText: true,
+    ]
+    static func register() { UserDefaults.standard.register(defaults: defaults) }
+    static func reset() { defaults.keys.forEach(UserDefaults.standard.removeObject) }
+
+    private static func string(_ key: String) -> String { UserDefaults.standard.string(forKey: key) ?? "" }
+    static var newFit: FitMode { FitMode(rawValue: string(fit)) ?? .page }
+    static var newPages: NewComic { NewComic(rawValue: string(pages)) ?? .asLast }
+    static var newPanels: NewComic { NewComic(rawValue: string(panels)) ?? .asLast }
+    static var backgroundColour: NSColor { colour(string(background)) }
+
+    /// Colours are kept as six hex digits, so the setting stays readable.
+    static func colour(_ hex: String) -> NSColor {
+        guard hex.count == 6, let v = Int(hex, radix: 16) else { return NSColor(srgbRed: 0.08, green: 0.08, blue: 0.08, alpha: 1) }
+        return NSColor(srgbRed: CGFloat(v >> 16) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    }
+    static func hex(_ c: NSColor) -> String {
+        guard let c = c.usingColorSpace(.sRGB) else { return "141414" }
+        return [c.redComponent, c.greenComponent, c.blueComponent].map { String(format: "%02X", Int((min(max($0, 0), 1) * 255).rounded())) }.joined()
+    }
+}
+
+/// Asks macOS to open comics with this app. macOS shows its own confirmation, so nothing changes without a yes.
+enum DefaultApp {
+    static var types: [UTType] { Neighbours.comicExtensions.sorted().compactMap { UTType(filenameExtension: $0) } }
+    static var isSet: Bool {
+        types.allSatisfy { t in NSWorkspace.shared.urlForApplication(toOpen: t).flatMap { Bundle(url: $0)?.bundleIdentifier } == Bundle.main.bundleIdentifier }
+    }
+    static func set() async { for t in types { try? await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpen: t) } }
+}
+
+struct SettingsView: View {
+    @AppStorage(Prefs.fit) private var fit = FitMode.page
+    @AppStorage(Prefs.pages) private var pages = NewComic.asLast
+    @AppStorage(Prefs.panels) private var panels = NewComic.asLast
+    @AppStorage(Prefs.background) private var background = "141414"
+    @AppStorage(Prefs.selectText) private var selectText = true
+    @AppStorage(Prefs.swipeAnimation) private var animate = true
+    @AppStorage(Prefs.swipeSensitivity) private var swipe = 1.0
+    @AppStorage(Prefs.scrollSpeed) private var scroll = 1.0
+    @AppStorage(Prefs.panelAnimation) private var panelAnimation = true
+    @AppStorage(Prefs.panelDim) private var dim = 0.6
+    @AppStorage(Prefs.panelWholeFirst) private var wholeFirst = false
+    @AppStorage(Prefs.closeUp) private var closeUp = true
+    @State private var isDefault = DefaultApp.isSet
+
+    private func choices(_ title: String, _ value: Binding<NewComic>, off: String, on: String) -> some View {
+        Picker(title, selection: value) { Text("Same as the last comic").tag(NewComic.asLast); Text(off).tag(NewComic.off); Text(on).tag(NewComic.on) }
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Fit", selection: $fit) { ForEach(FitMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+                choices("Pages", $pages, off: "One at a time", on: "Two side by side")
+                choices("Panel mode", $panels, off: "Off", on: "On")
+            } header: { Text("Comics you have not read before") } footer: { Text("Every other comic opens the way you left it.").foregroundStyle(.secondary) }
+            Section("Page") {
+                ColorPicker("Background", selection: Binding(get: { Color(nsColor: Prefs.colour(background)) }, set: { background = Prefs.hex(NSColor($0)) }), supportsOpacity: false)
+                Toggle("Select and copy text on the page", isOn: $selectText)
+            }
+            Section("Panel mode") {
+                Toggle("Animate the move between panels", isOn: $panelAnimation)
+                Toggle("Show the whole page before its first panel", isOn: $wholeFirst)
+                Toggle("Read pages without panels in two halves", isOn: $closeUp).help("Only pages with lettering to read. Covers and full-page pictures stay whole.")
+                Slider(value: $dim, in: 0...1) { Text("Dim the rest of the page") } minimumValueLabel: { Text("Off") } maximumValueLabel: { Text("Black") }
+            }
+            Section("Trackpad") {
+                Toggle("Animate page turns when swiping", isOn: $animate)
+                Slider(value: $swipe, in: 0.4...2.5) { Text("Swipe sensitivity") } minimumValueLabel: { Text("Firm") } maximumValueLabel: { Text("Light") }
+                Slider(value: $scroll, in: 0.4...2.5) { Text("Scroll speed") } minimumValueLabel: { Text("Slow") } maximumValueLabel: { Text("Fast") }
+            }
+            Section {
+                HStack {
+                    if isDefault { Text("Comic Reader opens your comics by default.").foregroundStyle(.secondary) }
+                    else { Button("Open Comics With Comic Reader…") { Task { await DefaultApp.set(); isDefault = DefaultApp.isSet } }.help("For .cbz, .cbr and .cb7 files. macOS will ask you to confirm.") }
+                    Spacer()
+                    Button("Restore Defaults") { Prefs.reset() }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 480)
+        .fixedSize()
+        .onAppear { isDefault = DefaultApp.isSet }
+    }
+}

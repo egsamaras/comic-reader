@@ -1,0 +1,267 @@
+import Testing
+import Foundation
+import CoreGraphics
+@testable import ComicCore
+import ComicFixtures
+
+private func r(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect { CGRect(x: x, y: y, width: w, height: h) }
+
+@Suite struct PanelOrderTests {
+    @Test func rowsThenColumns() {
+        let want = [r(0, 0, 0.48, 0.48), r(0.52, 0, 0.48, 0.48), r(0, 0.52, 0.48, 0.48), r(0.52, 0.52, 0.48, 0.48)]
+        #expect(PanelOrder.sort([want[3], want[1], want[2], want[0]]) == want)
+    }
+    @Test func tallPanelBesideAStack() {
+        let left = [r(0, 0, 0.4, 1), r(0.42, 0, 0.58, 0.3), r(0.42, 0.33, 0.58, 0.3), r(0.42, 0.66, 0.58, 0.34)]
+        #expect(PanelOrder.sort(left.reversed()) == left)
+        let right = [r(0, 0, 0.5, 0.48), r(0, 0.5, 0.5, 0.5), r(0.52, 0, 0.48, 1)]
+        #expect(PanelOrder.sort(right.reversed()) == right)
+    }
+    @Test func slightlyOverlappingRowsStaySeparate() {
+        let want = [r(0, 0, 0.5, 0.35), r(0.5, 0.02, 0.5, 0.35), r(0, 0.34, 1, 0.3)]
+        #expect(PanelOrder.sort(want.reversed()) == want)
+    }
+    @Test func insets() {
+        let page = r(0, 0, 1, 1), late = r(0.6, 0.7, 0.3, 0.2), opening = r(0.02, 0.02, 0.3, 0.2)
+        #expect(PanelOrder.sort([late, page]) == [page, late])
+        #expect(PanelOrder.sort([page, late, opening]) == [opening, page, late])
+    }
+    @Test func anInsetWithinAnInset() {
+        let page = r(0, 0, 1, 1), big = r(0.4, 0.4, 0.5, 0.5), small = r(0.6, 0.6, 0.2, 0.2)
+        #expect(PanelOrder.sort([small, big, page]) == [page, big, small])
+    }
+    @Test func nothingIsLostOrRepeated() {
+        for seed in 0..<2000 {
+            var s = UInt64(seed) &* 0x9E3779B97F4A7C15 | 1
+            func next(_ a: Double, _ b: Double) -> Double { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return a + (b - a) * Double(s % 10_000) / 10_000 }
+            let set = (0..<(seed % 9)).map { _ in r(next(0, 0.6), next(0, 0.6), next(0.05, 0.6), next(0.05, 0.6)) }
+            let out = PanelOrder.sort(set)
+            let key = { (q: CGRect) in "\(q)" }
+            #expect(out.map(key).sorted() == set.map(key).sorted())
+        }
+    }
+}
+
+@Suite struct PanelDetectionTests {
+    @Test(arguments: [SyntheticPages.Layout.grid, .unevenRows, .colouredGutters, .slanted])
+    func gutterMethodFindsPlainLayouts(_ layout: SyntheticPages.Layout) {
+        for seed in 1...3 {
+            let page = SyntheticPages.make(layout, seed: seed), found = GutterDetector.detect(page.image).steps
+            #expect(found.count == page.panels.count && zip(found, page.panels).allSatisfy { $0.iou($1) > 0.75 }, "\(layout) \(seed)")
+        }
+    }
+    @Test func splashIsOneStep() { #expect(GutterDetector.detect(SyntheticPages.make(.splash, seed: 1).image).steps.isEmpty) }
+
+    private func boxes(_ p: [CGRect], _ score: Double = 0.9) -> [PanelCleanup.Box] { p.map { .init(rect: $0, score: score) } }
+
+    @Test func goodBoxesAreKeptInOrder() {
+        let page = SyntheticPages.make(.unevenRows, seed: 2)
+        let out = PanelCleanup.clean(boxes(page.panels.reversed()), threshold: 0.5, image: page.image)
+        #expect(out.steps.count == page.panels.count && zip(out.steps, page.panels).allSatisfy { $0.iou($1) > 0.9 })
+    }
+    @Test func aMissingPanelMeansTheWholePage() {
+        let page = SyntheticPages.make(.grid, seed: 2)
+        #expect(page.panels.count > 2)
+        for i in page.panels.indices {
+            var some = page.panels; some.remove(at: i)
+            let out = PanelCleanup.clean(boxes(some), threshold: 0.5, image: page.image)
+            // Either the gap is noticed, or a neighbour grew to include it. Never a silent skip.
+            let covered = out.steps.isEmpty || out.steps.contains { page.panels[i].fraction(inside: $0) > 0.9 }
+            #expect(covered, "panel \(i)")
+        }
+    }
+    @Test func weakAndRepeatedBoxesAreDropped() {
+        let page = SyntheticPages.make(.grid, seed: 2)
+        let out = PanelCleanup.clean(boxes(page.panels) + boxes(page.panels, 0.6) + boxes([r(0.3, 0.3, 0.3, 0.3)], 0.3), threshold: 0.5, image: page.image)
+        #expect(out.panels.count == page.panels.count)
+    }
+    @Test func joinedPanelsAreSplitAtTheGutter() {
+        let page = SyntheticPages.make(.grid, seed: 2), all = page.panels.reduce(CGRect.null) { $0.union($1) }
+        #expect(GutterDetector.split([all], image: page.image).count == page.panels.count)
+    }
+    @Test func emptyInputIsTheWholePage() {
+        #expect(PanelCleanup.clean([], threshold: 0.5, image: SyntheticPages.make(.grid, seed: 1).image).steps.isEmpty)
+    }
+    @Test func aFootnoteBelowTheLastPanelIsShownWithIt() {
+        let page = SyntheticPages.make(.grid, seed: 2), w = page.image.width, h = page.image.height
+        let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.draw(page.image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        // Six short "words" and, further along, a page number, both under the panels.
+        let bottom = (1 - page.panels.map(\.maxY).max()!) * Double(h), left = page.panels[0].minX * Double(w)
+        c.setFillColor(CGColor(gray: 0, alpha: 1))
+        for k in 0..<6 { c.fill(CGRect(x: left + Double(k) * 45, y: bottom - 22, width: 36, height: 12)) }
+        c.fill(CGRect(x: Double(w) * 0.6, y: bottom - 22, width: 22, height: 12))
+        let out = PanelCleanup.clean(boxes(page.panels), threshold: 0.5, image: c.makeImage()!)
+        let note = r(left / Double(w), 1 - (bottom - 10) / Double(h), 261 / Double(w), 12 / Double(h))
+        #expect(out.steps.count == page.panels.count)
+        #expect(out.steps.contains { $0.insetBy(dx: -0.002, dy: -0.002).contains(note) })
+    }
+    /// This page once crashed the search for stray lettering, on a speck at the page's edge.
+    @Test func specksAtThePageEdgeAreHarmless() {
+        let page = SyntheticPages.make(.breakout, seed: 11)
+        #expect(GutterDetector.strays(outside: page.panels, image: page.image).count < 3)
+    }
+}
+
+@Suite struct PanelCleanupRules {
+    private func box(_ rect: CGRect, _ score: Double = 0.9) -> PanelCleanup.Box { .init(rect: rect, score: score) }
+    private func close(_ a: CGRect, _ b: CGRect) -> Bool { a.iou(b) > 0.97 }
+
+    /// A white page with grey pictures on it.
+    private func page(_ pictures: [CGRect], ground: CGFloat = 1) -> CGImage {
+        let w = 800, h = 1200
+        let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.setFillColor(CGColor(gray: ground, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        c.setFillColor(CGColor(gray: 0.4, alpha: 1))
+        for p in pictures { c.fill(CGRect(x: p.minX * 800, y: (1 - p.maxY) * 1200, width: p.width * 800, height: p.height * 1200)) }
+        return c.makeImage()!
+    }
+
+    @Test func aBlockOfFourBesideATallPanelIsReadAcross() {
+        let four = [r(0.05, 0.05, 0.25, 0.4), r(0.32, 0.05, 0.3, 0.4), r(0.05, 0.5, 0.28, 0.4), r(0.35, 0.5, 0.27, 0.4)], tall = r(0.65, 0.05, 0.3, 0.85)
+        #expect(PanelOrder.sort(([tall] + four).reversed()) == four + [tall])
+        // A stack between two tall panels is still read down.
+        let mixed = [r(0.05, 0.05, 0.25, 0.85), r(0.32, 0.05, 0.3, 0.4), r(0.32, 0.5, 0.3, 0.4), r(0.65, 0.05, 0.3, 0.85)]
+        #expect(PanelOrder.sort(mixed.reversed()) == mixed)
+    }
+
+    @Test func aPictureAcrossTwoPanelsIsReadAfterThem() {
+        let page = [r(0.05, 0.05, 0.6, 0.3), r(0.67, 0.05, 0.28, 0.15), r(0.67, 0.22, 0.28, 0.13), r(0.05, 0.36, 0.9, 0.16), r(0.57, 0.29, 0.18, 0.12), r(0.05, 0.55, 0.9, 0.4)]
+        #expect(PanelOrder.sort(page.reversed()) == page)
+    }
+
+    @Test func aBoxCoveringItsNeighbourIsTrimmedBack() {
+        let top = r(0.05, 0.05, 0.9, 0.3), both = r(0.05, 0.04, 0.9, 0.9)
+        #expect(close(PanelCleanup.trimCovered([top, both])[1], r(0.05, 0.35, 0.9, 0.59)))
+        // Two panels that together cover the side count as well.
+        let pair = [r(0.05, 0.6, 0.44, 0.35), r(0.51, 0.6, 0.44, 0.35)]
+        #expect(close(PanelCleanup.trimCovered(pair + [r(0.05, 0.05, 0.9, 0.7)])[2], r(0.05, 0.05, 0.9, 0.55)))
+        // A small picture lying across two panels keeps its full height.
+        let across = [r(0.05, 0.05, 0.9, 0.4), r(0.05, 0.46, 0.9, 0.4), r(0.4, 0.35, 0.2, 0.2)]
+        #expect(PanelCleanup.trimCovered(across)[2] == across[2])
+        // A real inset covers only part of the side, so nothing changes.
+        let inset = [r(0.05, 0.05, 0.4, 0.3), r(0.05, 0.05, 0.9, 0.9)]
+        #expect(PanelCleanup.trimCovered(inset) == inset)
+    }
+
+    @Test func twoOverlappingPartsOfOnePanelAreJoined() {
+        let parts = [box(r(0.05, 0.05, 0.9, 0.5)), box(r(0.05, 0.4, 0.9, 0.5), 0.6)]
+        #expect(PanelCleanup.joinHalves(parts).map(\.rect) == [r(0.05, 0.05, 0.9, 0.85)])
+        let certain = [box(r(0.05, 0.05, 0.9, 0.5)), box(r(0.05, 0.4, 0.9, 0.5))]
+        #expect(PanelCleanup.joinHalves(certain).count == 2)
+    }
+
+    @Test func oneDoubtfulPanelMeansTheWholePage() {
+        let two = [r(0.05, 0.05, 0.9, 0.42), r(0.05, 0.53, 0.9, 0.42)], image = page(two)
+        #expect(PanelCleanup.clean(two.map { box($0) }, threshold: 0.5, image: image).steps.count == 2)
+        let doubtful = PanelCleanup.clean([box(two[0]), box(two[1], 0.6)], threshold: 0.5, image: image)
+        #expect(doubtful.steps.isEmpty && doubtful.panels.count == 2)   // still offered in edit mode
+    }
+
+    /// Four panels that fit together and cover the page are believed even when one is only half sure.
+    @Test func aDoubtfulPanelIsBelievedWhenItCompletesThePage() {
+        let art = [r(0.05, 0.05, 0.43, 0.42), r(0.52, 0.05, 0.43, 0.42), r(0.05, 0.53, 0.43, 0.42), r(0.52, 0.53, 0.43, 0.42)], image = page(art)
+        func steps(_ boxes: [PanelCleanup.Box], _ image: CGImage) -> Int { PanelCleanup.clean(boxes, threshold: 0.5, image: image).steps.count }
+        #expect(steps(art.dropLast().map { box($0) } + [box(art[3], 0.52)], image) == 4)
+        // Something of the page left over: a strip of art no panel has.
+        let extra = r(0.05, 0.965, 0.9, 0.03)
+        #expect(steps(art.dropLast().map { box($0) } + [box(art[3], 0.52)], page(art + [extra])) == 0 || PanelCleanup.clean(art.map { box($0) }, threshold: 0.5, image: page(art + [extra])).panels.contains { $0.contains(CGPoint(x: 0.5, y: 0.98)) })
+        // The doubtful one cuts across its neighbours.
+        #expect(steps(art.map { box($0) } + [box(r(0.3, 0.3, 0.4, 0.4), 0.52)], image) == 0)
+        // Only three panels.
+        let three = [r(0.05, 0.05, 0.9, 0.42), art[2], art[3]]
+        #expect(steps([box(three[0]), box(three[1]), box(three[2], 0.52)], page(three)) == 0)
+    }
+
+    @Test func picturesLyingOnThePageItselfMeanTheWholePage() {
+        let ground = r(0.02, 0.02, 0.96, 0.96), image = page([], ground: 0.5)
+        #expect(PanelCleanup.clean([box(ground), box(r(0.1, 0.1, 0.3, 0.2)), box(r(0.6, 0.3, 0.3, 0.2))], threshold: 0.5, image: image).steps.isEmpty)
+        // A splash with an inset low on the page is read splash first.
+        #expect(PanelCleanup.clean([box(ground), box(r(0.3, 0.75, 0.5, 0.15))], threshold: 0.5, image: image).steps.count == 2)
+    }
+
+    @Test func aColumnOfTextIsNotSwallowedByAPicture() {
+        let pictures = [r(0.55, 0.05, 0.4, 0.42), r(0.55, 0.53, 0.4, 0.42)], column = r(0.05, 0.05, 0.45, 0.42)
+        let out = PanelCleanup.clean(pictures.map { box($0) }, text: [column], threshold: 0.5, image: page(pictures + [column]))
+        #expect(out.steps.isEmpty)
+        #expect(out.panels.allSatisfy { $0.minX > 0.5 })
+    }
+
+    @Test func aCaptionAboveAPanelIsShownWithIt() {
+        let two = [r(0.05, 0.08, 0.9, 0.4), r(0.05, 0.53, 0.9, 0.42)], caption = r(0.05, 0.05, 0.4, 0.05)
+        let out = PanelCleanup.clean(two.map { box($0) }, text: [caption], threshold: 0.5, image: page(two + [caption]))
+        #expect(out.steps.count == 2 && caption.fraction(inside: out.panels[0]) > 0.98)
+    }
+
+    @Test func aBoxDrawnTooSmallGrowsToTheGutter() {
+        let two = [r(0.05, 0.05, 0.9, 0.42), r(0.05, 0.53, 0.9, 0.42)]
+        let out = PanelCleanup.clean([box(r(0.05, 0.065, 0.9, 0.4)), box(two[1])], threshold: 0.5, image: page(two))
+        #expect(out.steps.count == 2 && two[0].fraction(inside: out.panels[0]) > 0.985)
+    }
+
+    @Test func faintInsetsCountOnlyWhenThePageHasAFrameThere() {
+        let big = r(0.05, 0.05, 0.9, 0.42), low = r(0.05, 0.53, 0.9, 0.42), inset = r(0.6, 0.1, 0.25, 0.2), image = page([big, low])
+        let c = CGContext(data: nil, width: 800, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.draw(image, in: CGRect(x: 0, y: 0, width: 800, height: 1200))
+        let frame = CGRect(x: 480, y: 0.7 * 1200, width: 200, height: 240)
+        c.setFillColor(CGColor(gray: 0.8, alpha: 1)); c.fill(frame)
+        c.setStrokeColor(CGColor(gray: 0, alpha: 1)); c.setLineWidth(5); c.stroke(frame)
+        let raw = [box(big), box(low), box(inset, 0.35)]
+        #expect(PanelCleanup.clean(raw, threshold: 0.5, image: c.makeImage()!).panels.count == 3)
+        #expect(PanelCleanup.clean(raw, threshold: 0.5, image: image).panels.count == 2)
+    }
+
+    // Filling a gap. Three panels of four are found; the fourth is bottom left.
+    private var four: [CGRect] { [r(0.05, 0.05, 0.9, 0.27), r(0.05, 0.35, 0.9, 0.27), r(0.05, 0.65, 0.5, 0.3), r(0.58, 0.65, 0.37, 0.3)] }
+
+    @Test func oneClearGapBecomesTheMissingPanel() {
+        let found = [four[0], four[1], four[3]].map { box($0) }
+        let out = PanelCleanup.clean(found, threshold: 0.5, image: page(four))
+        #expect(out.steps.count == 4 && zip(out.steps, four).allSatisfy { $0.iou($1) > 0.9 })
+        #expect(PanelCleanup.clean(found, threshold: 0.5, image: page(four), fillGaps: false).steps.isEmpty)
+    }
+
+    /// Page 15 of the comic this was written for: the first two panels share a sliver, and one score is low.
+    @Test func panelsSharingASliverMayStillHaveAGapFilled() {
+        let art = [r(0.02, 0.02, 0.96, 0.27), r(0.05, 0.3, 0.9, 0.24), r(0.02, 0.55, 0.64, 0.42), r(0.69, 0.55, 0.27, 0.42)], image = page(art)
+        let found = [box(r(0.02, 0.02, 0.96, 0.297), 0.74), box(art[1], 0.96), box(art[3], 0.63), box(r(0.016, 0.545, 0.66, 0.43), 0.29)]
+        let out = PanelCleanup.clean(found, threshold: 0.5, image: image)
+        #expect(out.steps.count == 4 && zip(out.steps, art).allSatisfy { $0.iou($1) > 0.85 })
+    }
+
+    /// Boxes from a real page the model misread: its second panel reached far into the picture below.
+    @Test func panelsCuttingAcrossEachOtherAreNotCompletedByAGap() {
+        let art = [r(0.0, 0.02, 0.51, 0.24), r(0.522, 0.02, 0.468, 0.23), r(0.032, 0.274, 0.42, 0.236), r(0.466, 0.258, 0.475, 0.237), r(0.058, 0.51, 0.341, 0.441), r(0.415, 0.516, 0.154, 0.434), r(0.59, 0.516, 0.39, 0.468)]
+        let misread = [box(art[4], 0.98), box(art[3], 0.97), box(art[5], 0.95), box(r(0.522, 0.018, 0.468, 0.37), 0.88), box(r(0.009, 0.02, 0.502, 0.283), 0.81), box(art[2], 0.8)]
+        let cut = PanelCleanup.clean(misread, threshold: 0.5, image: page(art)), good = PanelCleanup.clean(art.dropLast().map { box($0) }, threshold: 0.5, image: page(art))
+        #expect(cut.steps.isEmpty, "\(cut)")
+        #expect(good.steps.count == 7, "\(good)")   // the same page read properly does get its gap filled
+    }
+
+    @Test func twoGapsMeanTheWholePage() {
+        #expect(PanelCleanup.clean([box(four[1]), box(four[3])], threshold: 0.5, image: page(four)).steps.isEmpty)
+    }
+
+    @Test func anEmptySpaceIsNotAPanel() {
+        #expect(PanelCleanup.gap(in: [four[0], four[1], four[3]], image: page([four[0], four[1], four[3]])) == nil)
+        // The same page with nothing missing reads as three panels.
+        #expect(PanelCleanup.clean([four[0], four[1], four[3]].map { box($0) }, threshold: 0.5, image: page([four[0], four[1], four[3]])).steps.count == 3)
+    }
+
+    @Test func aGapThatIsNotABoxMeansTheWholePage() {
+        // Art fills an L round one found panel, so no single box can hold it.
+        let top = r(0.05, 0.05, 0.9, 0.2), corner = r(0.55, 0.28, 0.4, 0.3)
+        let art = [top, corner, r(0.05, 0.28, 0.47, 0.67), r(0.05, 0.61, 0.9, 0.34)]
+        #expect(PanelCleanup.clean([box(top), box(corner)], threshold: 0.5, image: page(art)).steps.isEmpty)
+    }
+
+    @Test func aGapFullOfLetteringMeansTheWholePage() {
+        #expect(PanelCleanup.clean([four[0], four[1], four[3]].map { box($0) }, text: [four[2]], threshold: 0.5, image: page(four)).steps.isEmpty)
+    }
+
+    @Test func aDoubtfulPanelIsForgivenOnlyWhereTheGapWasFaintlySeen() {
+        let found = [box(four[0]), box(four[1]), box(four[3], 0.6)], image = page(four)
+        #expect(PanelCleanup.clean(found, threshold: 0.5, image: image).steps.isEmpty)
+        #expect(PanelCleanup.clean(found + [box(four[2], 0.3)], threshold: 0.5, image: image).steps.count == 4)
+    }
+}

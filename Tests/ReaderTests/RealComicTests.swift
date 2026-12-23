@@ -1,0 +1,164 @@
+import Testing
+import AppKit
+@testable import ComicReader
+@testable import ComicCore
+import ComicFixtures
+
+/// Reads whole real comics in panel mode with the detector from the built app. Off unless REAL_COMICS lists files, one per line.
+/// Use an optimised build (swift test -c release -Xswiftc -enable-testing) or detection looks far slower than it is.
+/// ROTATE=1, 2 or 3 reads it turned that many times to the right. Comics are only read; progress and corrections go to a temporary folder. SNAPSHOTS=<folder> saves pictures along the way.
+@MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["REAL_COMICS"] != nil)) struct RealComicTests {
+    nonisolated static let comics = (ProcessInfo.processInfo.environment["REAL_COMICS"] ?? "").split(separator: "\n").map(String.init)
+
+    @Test(arguments: comics) func readsAWholeComic(_ path: String) async throws {
+        Prefs.register()
+        for k in [Prefs.swipeAnimation, Prefs.panelAnimation, Prefs.panelWholeFirst] { UserDefaults.standard.set(false, forKey: k) }
+        UserDefaults.standard.set(true, forKey: Prefs.closeUp)
+        UserDefaults.standard.set(0.6, forKey: Prefs.panelDim)
+        let file = URL(fileURLWithPath: path), before = try FileManager.default.attributesOfItem(atPath: path)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let package = root.appendingPathComponent("build/Comic Reader.app/Contents/Resources/manga-panel-rfdetr-med-576-fp16.mlmodelc")
+        let clock = ContinuousClock(), t0 = clock.now
+        let detector = try ModelDetector(package: package)
+        print("model loaded in", clock.now - t0)
+
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent("real-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: data) }
+        func reader() -> ReaderModel { ReaderModel(store: ProgressStore(folder: data), panelStores: PanelStores(folder: data)) { try detector.detect($0) } }
+        let model = reader()
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = PageView(model: model)
+        model.pageView = view; window.contentView = view; view.frame = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        func key(_ c: String) {
+            view.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: 0)!)
+        }
+        func wait(_ what: String, _ ok: () -> Bool) async throws {
+            for _ in 0..<4000 { if ok() { return }; try await Task.sleep(for: .milliseconds(5)) }
+            Issue.record("timed out waiting for \(what)")
+        }
+        func snapshot(_ name: String) {
+            guard let out = ProcessInfo.processInfo.environment["SNAPSHOTS"] else { return }
+            CATransaction.flush()
+            let c = CGContext(data: nil, width: 1200, height: 800, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.translateBy(x: 0, y: 800); c.scaleBy(x: 1, y: -1); view.layer!.render(in: c)
+            try? Fixtures.encode(c.makeImage()!, as: .jpeg).write(to: URL(fileURLWithPath: out).appendingPathComponent("\(file.deletingPathExtension().lastPathComponent.prefix(24)) \(name).jpg"))
+        }
+
+        model.open(file)
+        try await wait("open") { model.comic != nil && !model.isOpening && model.loader?.page(model.page) != nil }
+        let right = String(UnicodeScalar(NSRightArrowFunctionKey)!), left = String(UnicodeScalar(NSLeftArrowFunctionKey)!), count = model.comic!.pages.count
+        let t1 = clock.now
+        for _ in 0..<(Int(ProcessInfo.processInfo.environment["ROTATE"] ?? "") ?? 0) { key("r") }
+        key("p"); try await wait("first page") { model.steps != nil }
+        print("first page ready", clock.now - t1, "after turning panel mode on")
+
+        // Forward through every step. A page's panels must all come up, in order, before the next page.
+        var steps = 0, whole = 0, late = 0, shown = 0, halved = 0
+        for page in 0..<count {
+            try #require(model.page == page)
+            if model.steps == nil { late += 1 }
+            try await wait("page \(page + 1)") { model.steps != nil && model.loader?.page(page) != nil }
+            let panels = model.steps!
+            if panels.isEmpty { whole += 1; #expect(model.step == .whole) }
+            if model.closeUp { halved += 1 }
+            for i in panels.indices {
+                #expect(model.step == .panel(i) && view.viewport.focus == model.rotation.apply(panels[i]))
+                if i == 1, shown < 4, page > 3 { shown += 1; try await wait("sharp") { (model.loader?.page(page)?.image.width ?? 0) > 900 }; snapshot("page \(page + 1) panel 2") }
+                if model.closeUp, ProcessInfo.processInfo.environment["SNAPSHOTS"] != nil {
+                    try await wait("sharp") { (model.loader?.page(page)?.image.width ?? 0) > 900 }; try await Task.sleep(for: .milliseconds(60)); snapshot("page \(page + 1) part \(i + 1)")
+                }
+                if i < panels.count - 1 { key(right); steps += 1 }
+            }
+            try await Task.sleep(for: .milliseconds(150))   // an impatient reader
+            if page < count - 1 { key(right); steps += 1 }
+        }
+        print("\(file.lastPathComponent): \(count) pages, \(steps + 1) steps, \(whole) shown whole, \(halved) in two halves, \(late) not ready when reached")
+
+        // And back a little, then zoom out and in, correct a page, and find it all again after reopening.
+        for _ in 0..<5 { key(left) }
+        while model.steps?.count ?? 0 < 3, model.page > 0 { key(left); try await wait("panels") { model.steps != nil } }
+        try await wait("the page after stepping back") { (model.loader?.page(model.page)?.image.width ?? 0) > 600 }
+        key("z"); #expect(model.peeking && view.viewport.focus == ReaderModel.wholePage); snapshot("zoomed out")
+        key("z"); #expect(!model.peeking)
+        let found = model.steps!.map(model.rotation.apply), page = model.page
+        key("e"); snapshot("editing"); key("1"); key("\u{7f}")
+        // Nothing was selected yet, so neither key may have changed anything.
+        #expect(model.finder?.correction(page) == nil)
+        model.editing { $0.press(CGPoint(x: found[0].midX, y: found[0].midY), reach: CGSize(width: 0.01, height: 0.01)); $0.release() }
+        if model.edit?.selected == nil { model.editing { $0.press(CGPoint(x: found[0].minX + 0.02, y: found[0].minY + 0.02), reach: CGSize(width: 0.01, height: 0.01)); $0.release() } }
+        key("\u{7f}"); snapshot("one deleted"); key("e")
+        #expect(model.steps?.count == found.count - 1)
+        model.saveNow()
+        let again = reader(); again.open(file)
+        try await wait("reopen") { again.comic != nil && !again.isOpening && again.steps != nil }
+        #expect(again.panelMode && again.page == page && again.steps == model.steps)
+
+        let after = try FileManager.default.attributesOfItem(atPath: path)
+        #expect(after[.modificationDate] as? Date == before[.modificationDate] as? Date && after[.size] as? Int == before[.size] as? Int)
+    }
+
+    /// Reads a whole comic in pairs with panel mode on, and checks that it takes the same steps as reading page by page.
+    /// PAIRS="4,90" saves pictures of the pairs holding those pages instead of reading on.
+    @Test(arguments: comics) func readsAWholeComicInPairs(_ path: String) async throws {
+        Prefs.register()
+        for k in [Prefs.swipeAnimation, Prefs.panelAnimation, Prefs.panelWholeFirst] { UserDefaults.standard.set(false, forKey: k) }
+        UserDefaults.standard.set(true, forKey: Prefs.closeUp)
+        UserDefaults.standard.set(0.6, forKey: Prefs.panelDim)
+        let env = ProcessInfo.processInfo.environment, file = URL(fileURLWithPath: path)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let detector = try ModelDetector(package: root.appendingPathComponent("build/Comic Reader.app/Contents/Resources/manga-panel-rfdetr-med-576-fp16.mlmodelc"))
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent("real-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: data) }
+        let model = ReaderModel(store: ProgressStore(folder: data), panelStores: PanelStores(folder: data)) { try detector.detect($0) }
+        let size = CGSize(width: 1500, height: 940)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = PageView(model: model)
+        model.pageView = view; window.contentView = view; view.frame = CGRect(origin: .zero, size: size)
+        func key(_ c: String) {
+            view.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: 0)!)
+        }
+        func wait(_ what: String, _ ok: () -> Bool) async throws {
+            for _ in 0..<4000 { if ok() { return }; try await Task.sleep(for: .milliseconds(5)) }
+            Issue.record("timed out waiting for \(what)")
+        }
+        func snapshot(_ name: String) async throws {
+            guard let out = env["SNAPSHOTS"] else { return }
+            try await wait("sharp pages") { model.sheet.pages.allSatisfy { model.loader?.page($0) != nil } && !model.loader!.usage.busy }
+            try await Task.sleep(for: .milliseconds(40)); CATransaction.flush()
+            let c = CGContext(data: nil, width: 3000, height: 1880, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.translateBy(x: 0, y: 1880); c.scaleBy(x: 2, y: -2)   // as on a Retina screen; view.layer!.render(in: c)
+            try? Fixtures.encode(c.makeImage()!, as: .jpeg).write(to: URL(fileURLWithPath: out).appendingPathComponent("\(file.lastPathComponent.prefix(22)) \(name).jpg"))
+        }
+
+        model.open(file)
+        try await wait("open") { model.comic != nil && !model.isOpening && model.loader?.page(model.page) != nil }
+        let clock = ContinuousClock(), t = clock.now
+        key("d"); try await wait("pairs") { model.pairs != nil }
+        print("pairs ready in", clock.now - t)
+        let count = model.pageCount, sheets = model.pairs!.sheets.map(\.pages)
+        if let pages = env["PAIRS"] {
+            for n in pages.split(separator: ",").compactMap({ Int($0) }) where n <= count { model.go(to: n - 1); try await snapshot("pair \(String(format: "%03d", n))") }
+            return
+        }
+        // Whole pairs first, then panel by panel.
+        for s in sheets { #expect(model.sheet.pages == s); if s != sheets.last { key(String(UnicodeScalar(NSRightArrowFunctionKey)!)) } }
+        model.go(to: 0); key("p")
+        var steps = 0, peak = 0
+        for page in 0..<count {
+            try #require(model.page == page && model.sheet.pages.contains(page))
+            try await wait("page \(page + 1)") { model.steps != nil && model.loader?.page(page) != nil }
+            let panels = model.steps!, sheet = model.sheet
+            #expect(model.step == (panels.isEmpty ? .whole : .panel(0)))
+            for i in panels.indices {
+                #expect(model.step == .panel(i) && view.viewport.focus == sheet.place(panels[i], on: page))
+                if i == 1, sheet.isPair, page > 3, page < 8 { try await snapshot("panel page \(page + 1)") }
+                if i < panels.count - 1 { key(String(UnicodeScalar(NSRightArrowFunctionKey)!)); steps += 1 }
+            }
+            peak = max(peak, model.loader!.usage.peakDecodedBytes)
+            if page < count - 1 { key(String(UnicodeScalar(NSRightArrowFunctionKey)!)); steps += 1 }
+        }
+        print("\(file.lastPathComponent): \(count) pages in \(sheets.count) sheets, \(steps + 1) steps, decoded pages peak \(peak >> 20) MB")
+    }
+}

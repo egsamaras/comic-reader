@@ -1,0 +1,95 @@
+<img src="docs/icon.png" width="128" alt="">
+
+# Comic Reader
+
+A native macOS reader for `.cbz`, `.cbr` and `.cb7` comics that can take you through a page panel by panel. It finds the panels itself, on your Mac; nothing is sent anywhere. There is no library: open comics from Finder.
+
+- **Panel mode** (P) steps through the panels in reading order. Pages without clear panels are read in two halves, and covers are shown whole. Any page can be corrected by hand (E).
+- **Trackpad first:** swipe to turn, pinch to zoom, two pages side by side (D), rotate (R).
+- **Quick to open:** pages are read straight from the archive, and nothing is unpacked to disk.
+- **Text on the page** can be selected and copied.
+- **Finder** shows covers as thumbnails and in the space-bar preview.
+
+This is a personal project, made for left-to-right comics on one Mac. It comes with no comics, and there is no ready-made download: you build it yourself.
+
+## Build, test, install
+
+Needs macOS 27 and Xcode 27. Everything runs from the command line. To start:
+
+    scripts/get-model.sh
+    scripts/build-app.sh
+
+| Command | What it does |
+|---|---|
+| `scripts/get-model.sh` | Downloads the panel detector (58 MB) and checks it |
+| `scripts/build-app.sh` | Builds and signs `build/Comic Reader.app` |
+| `scripts/test.sh` | Runs every unit test |
+| `swift scripts/make-icon.swift Resources/AppIcon.icns` | Draws the app icon again, after changing the script |
+| `scripts/launch-test.sh <data folder> [comic]` | Opens the built app with throwaway data |
+| `swift run -c release comictool` | Lists the developer tool's commands |
+
+To install, drag `build/Comic Reader.app` into Applications and open it once. Then:
+
+- **Default app:** macOS normally picks Comic Reader for `.cbz`, `.cbr` and `.cb7` by itself. If another app still opens them, use Comic Reader > Settings > Open Comics With Comic Reader; macOS asks you to confirm.
+- **Thumbnails and space-bar preview:** these come with the app. If another comic app has its own, macOS may keep using that one. Turn the other one off in System Settings > General > Login Items & Extensions > Quick Look, then log out and in.
+
+The panel detector is not in this repository. The build expects it in `Models/rfdetr/`, where `get-model.sh` puts it.
+
+With an "Apple Development" certificate in the keychain the build is signed with it and macOS remembers the Downloads permission. Without one, macOS may ask again after each rebuild.
+
+Whole real comics can be read through as a test. Use an optimised build, or detection looks far slower than it is:
+
+    REAL_COMICS="/path/one.cbr" swift test -c release -Xswiftc -enable-testing --filter RealComicTests
+
+## How it fits together
+
+| Part | Job |
+|---|---|
+| `ComicCore` | All logic, no interface |
+| `ComicReader` | The app |
+| `ComicQuickLook` | Finder thumbnails and preview; one program packed as two extensions |
+| `comictool` | Developer tool: checks archives, measures pages, runs panel detection on one image |
+| `ComicFixtures` | Makes test comics |
+| `CArchive` | Declarations for the libarchive built into macOS, which has no public headers |
+
+**Opening a page.** `Comic` recognises an archive by its contents, not its name, and lists the pages in natural order. ZIP and RAR pages are read directly from their place in the file. 7-Zip and solid RAR have to be read front to back (`SequentialArchive`). Nothing is unpacked to disk. `PageLoader` decodes the pages on screen and about two either side, at the size the screen needs, and drops the rest.
+
+**Showing it.** `ReaderModel` holds the state; keys, menus and buttons change it. `PageView` (AppKit) draws it and handles the trackpad. `Viewport` is the geometry: fit, zoom, and the part to focus on. What is on screen is a `Sheet`, one page or two. `PagePairs` decides the pairs: the cover and wide pages stand alone, and a run that ends at a wide page is paired back from it, because a wide page always starts on a left-hand page.
+
+**Turning.** `Rotation` is how far the pages are turned on screen: one setting for the whole comic, which stays until it is changed. It is passed on to each `Sheet`, so drawing, text and panels all follow it. A pair turns as one, like a book.
+
+**Panels.** `PanelFinder` looks at the current page and the next few in the background. `ModelDetector` runs the detector, `PanelCleanup` tidies its boxes, and `PanelOrder` sorts them. If fewer than two panels are found, or any is doubtful, the whole page is one step. Before giving up on a page, `PanelCleanup` looks for one clear, box-shaped gap full of art between the panels it found, and takes that as the missing panel if it completes the page. Pages are always looked at as they are in the file, so a turned comic has the same panels in the same order. Corrections made in the editor always win. After changing detection or clean-up, change `PanelFinder.version` so that old results are not reused.
+
+**Pages without panels.** In panel mode, `CloseUp` cuts such a page into a top and a bottom half, so that its lettering is large enough to read. It cuts in a gutter where it can, shows a balloon on the cut in both halves, and leaves out blank margins. Covers, splash pages and drawings with little lettering stay whole, and so does any page the halves would not make at least a quarter bigger in the window: wide pages, pages turned on their side, narrow windows. "Whole Page" in the editor keeps a page whole; Settings turns the halves off.
+
+**Text.** `PageText` lays macOS's own text recognition over the page once it has been on screen for half a second.
+
+**What is saved.** Small JSON files in `~/Library/Application Support/ComicReader`, named after each comic's contents, so renaming or moving a comic loses nothing:
+
+| Folder | Holds | Safe to delete |
+|---|---|---|
+| `comics` | Page, fit, zoom, modes, rotation | Loses your place |
+| `corrections` | Panels you drew or changed | No, it cannot be worked out again |
+| `panels`, `sizes` | Detected panels, page sizes | Yes |
+
+Comic files are only ever read.
+
+## Third-party parts
+
+One: the panel detection model, [Manga Panel Detector](https://huggingface.co/forkger/manga-panel-rfdetr), a version of RF-DETR trained on manga pages. Apache-2.0; its licence and notice are inside the app. Everything else is part of macOS.
+
+## Known limitations
+
+- Not supported: PDF, EPUB, right-to-left reading, continuous vertical scroll, `ComicInfo.xml`, image adjustments. A `.zip` of images opens, but is never offered as the next comic.
+- Panel detection was right on 95 of 100 unseen pages, showed 4 whole and got 1 wrong. Covers, sketch pages and borderless layouts are usually shown whole. Adverts may be stepped through.
+- A panel the detector is only half sure of (50 to 70%) is believed when at least four panels fit together and cover the whole page. In about 3,700 real pages this gave panels to roughly 95 more; a few read slightly oddly, such as two rows shown as one step, and sketch pages may be stepped through.
+- Filling a gap gave panels to 46 of 803 real pages that had been shown whole. 41 read correctly; five had a small flaw, such as one picture shown in two steps. None left a panel out.
+- Panels of a comic that was scanned sideways may come in the wrong order, even once it is turned upright.
+- A drawing that runs across two separate page files is shown as two halves in panel mode.
+- The first use of double pages can take about 4 seconds on a large, tightly packed RAR.
+- Text recognition makes occasional mistakes with hand lettering, and usually misses sound effects.
+- The Quick Look preview shows the cover only.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). The panel detector is a separate download under Apache-2.0.
