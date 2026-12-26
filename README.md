@@ -8,6 +8,7 @@ A native macOS reader for `.cbz`, `.cbr` and `.cb7` comics that can take you thr
 
 - **Panel mode** (P) steps through the panels in reading order. Pages without clear panels are read in two halves, and covers are shown whole. Any page can be corrected by hand (E).
 - **Trackpad first:** swipe to turn, pinch to zoom, two pages side by side (D), rotate (R).
+- **A bar at the bottom** for the mouse: point at a button to see what it does and its key.
 - **Quick to open:** pages are read straight from the archive, and nothing is unpacked to disk.
 - **Text on the page** can be selected and copied.
 - **Finder** shows covers as thumbnails and in the space-bar preview.
@@ -24,9 +25,9 @@ This is a personal project, made for left-to-right comics on one Mac. It comes w
 
 Needs macOS 27 and a Mac with Apple silicon (M1 or later).
 
-1. Download `Comic-Reader-1.0.zip` from the [latest release](https://github.com/egsamaras/comic-reader/releases/latest) and open it.
+1. Download `Comic-Reader-1.1.zip` from the [latest release](https://github.com/egsamaras/comic-reader/releases/latest) and open it.
 2. Drag Comic Reader into Applications and open it. macOS will refuse the first time, because the app is not checked by Apple (that needs a paid developer account).
-3. Go to System Settings > Privacy & Security, scroll down to the message about Comic Reader and click Open Anyway. This is needed only once.
+3. Go to System Settings > Privacy & Security, scroll down to the message about Comic Reader and click Open Anyway. This is needed once for each version.
 
 If you would rather not trust a ready-made app, build it yourself as below.
 

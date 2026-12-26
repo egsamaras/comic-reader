@@ -144,6 +144,64 @@ extension PanelModeTests {
 
 import SwiftUI
 extension PanelModeTests {
+    @Test func titlesStayWithinTheBar() {
+        #expect(AboveBar.left(200, width: 100, within: 400) == 150)
+        #expect(AboveBar.left(20, width: 100, within: 400) == 0 && AboveBar.left(390, width: 100, within: 400) == 300)
+    }
+
+    /// Titles leave the bar's size alone, whichever button they are for.
+    @Test func titlesDoNotMoveTheBar() async throws {
+        try await openPairs(panels: true); model.go(to: 3); try await wait("panels") { model.steps != nil }
+        for (name, compact, hovered) in [("full", false, ["chevron.left", "page", "arrow.up.and.down", "rotate.left", "book", "arrow.left.arrow.right", "arrow.up.left.and.arrow.down.right"]), ("compact", true, ["chevron.left", "viewfinder", "arrow.up.left.and.arrow.down.right"])] {
+            let bare = NSHostingView(rootView: ControlBar(model: model, compact: compact)).fittingSize
+            for id in hovered {
+                let host = NSHostingView(rootView: ControlBar(model: model, compact: compact, hovered: id).padding(.top, 50).padding(10).background(Color.gray).environment(\.colorScheme, .dark))
+                #expect(host.fittingSize == CGSize(width: bare.width + 20, height: bare.height + 70), "a title must not move or widen the bar")
+                let win = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless], backing: .buffered, defer: false)
+                win.isReleasedWhenClosed = false; win.contentView = host; host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(150))
+                if let out = ProcessInfo.processInfo.environment["SNAPSHOTS"], let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out).appendingPathComponent("title \(name) \(id).png"))
+                }
+            }
+        }
+    }
+
+    /// Pointer events sent to the bar's own window, so the real pointer is left alone.
+    @Test func titlesFollowThePointer() async throws {
+        try await openPairs(panels: true); model.go(to: 3); try await wait("panels") { model.steps != nil }
+        let host = NSHostingView(rootView: ControlBar(model: model).padding(.top, 50).environment(\.colorScheme, .dark)), size = host.fittingSize
+        let win = NSWindow(contentRect: CGRect(origin: CGPoint(x: -3000, y: -3000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false; win.contentView = host; win.acceptsMouseMovedEvents = true; win.orderFrontRegardless(); defer { win.close() }
+        // macOS does not pass made-up events on to tracking areas, so hand them over directly.
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        func send(_ kind: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) {
+            let at = CGPoint(x: x, y: y), now = ProcessInfo.processInfo.systemUptime, n = win.windowNumber
+            for area in all(host).flatMap(\.trackingAreas) {
+                guard let owner = area.owner as? NSResponder else { continue }
+                if kind == .mouseMoved { owner.mouseMoved(with: NSEvent.mouseEvent(with: kind, location: at, modifierFlags: [], timestamp: now, windowNumber: n, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!); continue }
+                let e = NSEvent.enterExitEvent(with: kind, location: at, modifierFlags: [], timestamp: now, windowNumber: n, context: nil, eventNumber: 0, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)!
+                if kind == .mouseEntered { owner.mouseEntered(with: e) } else { owner.mouseExited(with: e) }
+            }
+        }
+        func picture() async throws -> Data {
+            try await Task.sleep(for: .milliseconds(300))
+            let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!; host.cacheDisplay(in: host.bounds, to: rep)
+            return rep.representation(using: .png, properties: [:])!
+        }
+        let mid = (size.height - 50) / 2, away = try await picture()
+        send(.mouseEntered, size.width - 29, mid); let last = try await picture()
+        send(.mouseMoved, size.width * 0.425, mid); let dimmed = try await picture()
+        send(.mouseMoved, size.width / 2, size.height - 2); let above = try await picture()
+        send(.mouseMoved, size.width - 29, mid); let again = try await picture()
+        send(.mouseExited, size.width / 2, size.height + 40); let after = try await picture()
+        if let out = ProcessInfo.processInfo.environment["SNAPSHOTS"] { for (n, d) in [("away", away), ("last", last), ("dimmed", dimmed), ("above", above), ("after", after)] { try d.write(to: URL(fileURLWithPath: out).appendingPathComponent("hover \(n).png")) } }
+        #expect(last != away && dimmed != away && dimmed != last)
+        #expect(above == away, "over the page, just above the bar")
+        #expect(again == last && after == away, "out of the window")
+    }
+
     /// The controls must fit the smallest window with every button showing.
     @Test func controlsFitTheSmallestWindow() async throws {
         try await openPairs(panels: true); model.go(to: 3); try await wait("panels") { model.steps != nil }

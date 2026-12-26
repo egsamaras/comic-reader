@@ -53,26 +53,30 @@ struct ControlBar: View {
     let model: ReaderModel
     /// For narrow windows: leaves out the fit and rotate buttons, which also have keys and menu items.
     var compact = false
+    /// The button under the pointer, by its icon. Its title shows above it.
+    @State var hovered: String?
 
     var body: some View {
         HStack(spacing: compact ? 11 : 16) {
-            button("chevron.left", model.panelMode ? "Previous panel" : "Previous page") { model.previous() }
+            button("chevron.left", model.panelMode ? "Previous panel (←)" : "Previous page (←)") { model.previous() }
             VStack(spacing: 5) {
                 Text("\(model.pageText.split(separator: " ").last!) of \(model.pageCount)").monospacedDigit().font(.callout).fixedSize()
                 if model.panelMode { Text(panelText).monospacedDigit().font(.caption).foregroundStyle(.secondary).fixedSize() }
                 if model.double, model.pairs == nil { Text("Measuring pages…").font(.caption).foregroundStyle(.secondary).fixedSize() }
                 ProgressView(value: Double(model.sheet.pages.last! + 1), total: Double(max(model.pageCount, 1))).progressViewStyle(.linear).frame(width: compact ? 110 : 150).controlSize(.mini)
             }
+            .contentShape(Rectangle())
             .onTapGesture { model.askForPage() }
+            .modifier(Titled(title: "Go to page (G)", id: "page", hovered: $hovered))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(model.pageText) of \(model.pageCount)" + (model.panelMode ? ", \(panelText)" : ""))
-            button("chevron.right", model.panelMode ? "Next panel" : "Next page") { model.next() }
+            button("chevron.right", model.panelMode ? "Next panel (→)" : "Next page (→)") { model.next() }
             Divider().frame(height: 20)
             if !compact {
-                ForEach([(FitMode.page, "rectangle.portrait.arrowtriangle.2.inward"), (.height, "arrow.up.and.down"), (.width, "arrow.left.and.right"), (.actual, "1.magnifyingglass")], id: \.0) { mode, icon in
-                    button(icon, mode.title) { model.setFit(mode) }.foregroundStyle(model.fitMode == mode ? Color.accentColor : .primary)
+                ForEach(Array([(FitMode.page, "rectangle.portrait.arrowtriangle.2.inward"), (.height, "arrow.up.and.down"), (.width, "arrow.left.and.right"), (.actual, "1.magnifyingglass")].enumerated()), id: \.element.0) { n, fit in
+                    button(fit.1, fit.0.title.prefix(1) + fit.0.title.dropFirst().lowercased() + (model.panelMode ? ": not in panel mode" : " (\(n + 1))"), off: model.panelMode) { model.setFit(fit.0) }
+                        .foregroundStyle(model.fitMode == fit.0 ? Color.accentColor : .primary)
                 }
-                .disabled(model.panelMode)
                 Divider().frame(height: 20)
                 button("rotate.left", "Rotate left (⇧R)") { model.rotate(-1) }.foregroundStyle(model.rotation == .none ? .primary : Color.accentColor)
                 button("rotate.right", "Rotate right (R)") { model.rotate(1) }.foregroundStyle(model.rotation == .none ? .primary : Color.accentColor)
@@ -82,21 +86,64 @@ struct ControlBar: View {
             if model.double { button("arrow.left.arrow.right", "Shift the pairs by one page (S)") { model.shiftPairs() } }
             button("viewfinder", "Panel mode (P)") { model.togglePanelMode() }.foregroundStyle(model.panelMode ? Color.accentColor : .primary)
             button("pencil", "Edit panels (E)") { model.toggleEdit() }
-            button("rectangle.split.3x1", "Page strip") { model.stripVisible.toggle() }
-            button("arrow.up.left.and.arrow.down.right", "Full screen") { NSApp.keyWindow?.toggleFullScreen(nil) }
+            button("rectangle.split.3x1", "Page strip (T)") { model.stripVisible.toggle() }
+            button("arrow.up.left.and.arrow.down.right", "Full screen (F)") { NSApp.keyWindow?.toggleFullScreen(nil) }
         }
         .padding(.horizontal, 18).padding(.vertical, 9)
         .background(.regularMaterial, in: Capsule())
+        .overlayPreferenceValue(Titled.Key.self) { place in
+            GeometryReader { bar in
+                if let place {
+                    AboveBar(x: bar[place.bounds].midX) {
+                        Text(place.title).font(.callout).fixedSize()
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                }
+            }
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
         .onHover { model.pointerOnControls = $0; model.wakeControls() }
         .onDisappear { model.pointerOnControls = false }
     }
 
     private var panelText: String { model.stepText }
 
-    private func button(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+    private func button(_ icon: String, _ title: String, off: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: icon).frame(width: 22, height: 22).contentShape(Rectangle()) }
-            .buttonStyle(.plain).focusable(false).help(label).accessibilityLabel(label)
+            .buttonStyle(.plain).focusable(false).disabled(off).accessibilityLabel(title)
+            .modifier(Titled(title: title, id: icon, hovered: $hovered))
     }
+}
+
+/// Notes when the pointer is on a control, and where that control is. The bar then shows its title straight away; the system's own tooltips take a second or more.
+private struct Titled: ViewModifier {
+    struct Place { let title: String, bounds: Anchor<CGRect> }
+    struct Key: PreferenceKey {
+        static var defaultValue: Place? { nil }
+        static func reduce(value: inout Place?, nextValue: () -> Place?) { value = value ?? nextValue() }
+    }
+    let title: String, id: String
+    @Binding var hovered: String?
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { inside in if inside { hovered = id } else if hovered == id { hovered = nil } }
+            .anchorPreference(key: Key.self, value: .bounds) { hovered == id ? Place(title: title, bounds: $0) : nil }
+    }
+}
+
+/// Puts one view just above the space it is given, centred on `x` but never past either end.
+struct AboveBar: Layout {
+    let x: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for v in subviews {
+            let size = v.sizeThatFits(.unspecified)
+            v.place(at: CGPoint(x: bounds.minX + Self.left(x, width: size.width, within: bounds.width), y: bounds.minY - size.height - 7), proposal: .unspecified)
+        }
+    }
+    static func left(_ x: CGFloat, width: CGFloat, within room: CGFloat) -> CGFloat { max(0, min(x - width / 2, room - width)) }
 }
 
 /// Under the page while panels are being edited.
