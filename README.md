@@ -18,9 +18,19 @@ A native macOS reader for `.cbz`, `.cbr` and `.cb7` comics that can take you thr
 
 The comic in these pictures, *The Lamp Keeper*, is drawn by `scripts/make-sample.swift`.
 
-This is a personal project, made for left-to-right comics on one Mac. It comes with no comics, and there is no ready-made download: you build it yourself.
+This is a personal project, made for left-to-right comics on one Mac. It comes with no comics.
 
-## Build, test, install
+## Install
+
+Needs macOS 27 and a Mac with Apple silicon (M1 or later).
+
+1. Download `Comic-Reader-1.0.zip` from the [latest release](https://github.com/egsamaras/comic-reader/releases/latest) and open it.
+2. Drag Comic Reader into Applications and open it. macOS will refuse the first time, because the app is not checked by Apple (that needs a paid developer account).
+3. Go to System Settings > Privacy & Security, scroll down to the message about Comic Reader and click Open Anyway. This is needed only once.
+
+If you would rather not trust a ready-made app, build it yourself as below.
+
+## Build and test
 
 Needs macOS 27 and Xcode 27. Everything runs from the command line. To start:
 
@@ -36,7 +46,7 @@ Needs macOS 27 and Xcode 27. Everything runs from the command line. To start:
 | `scripts/launch-test.sh <data folder> [comic]` | Opens the built app with throwaway data |
 | `swift run -c release comictool` | Lists the developer tool's commands |
 
-To install, drag `build/Comic Reader.app` into Applications and open it once. Then:
+To install your own build, drag `build/Comic Reader.app` into Applications and open it once. However you installed it:
 
 - **Default app:** macOS normally picks Comic Reader for `.cbz`, `.cbr` and `.cb7` by itself. If another app still opens them, use Comic Reader > Settings > Open Comics With Comic Reader; macOS asks you to confirm.
 - **Thumbnails and space-bar preview:** these come with the app. If another comic app has its own, macOS may keep using that one. Turn the other one off in System Settings > General > Login Items & Extensions > Quick Look, then log out and in.
