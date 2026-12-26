@@ -53,7 +53,7 @@ public struct PanelStores: Sendable {
 public final class PanelFinder: @unchecked Sendable {
     public typealias Detect = @Sendable (CGImage) throws -> PanelResult
     /// Change this whenever detection would give different answers, so old ones are not reused.
-    public static let version = "rfdetr-medium-576 cleanup-4 closeup-1"
+    public static let version = "rfdetr-medium-576 cleanup-5 closeup-1"
     static let ahead = 3
     /// Detection always sees a page at this size, whatever the window is, so the answer never depends on the window.
     static let longest: CGFloat = 1600

@@ -8,7 +8,14 @@ import CoreText
 public enum PanelCleanup {
     public struct Box: Codable, Sendable { public var rect: CGRect; public var score: Double; public init(rect: CGRect, score: Double) { self.rect = rect; self.score = score } }
 
-    public static func clean(_ raw: [Box], text: [CGRect] = [], threshold: Double, image: CGImage, fillGaps: Bool = true) -> PanelResult {
+    public static func clean(_ raw: [Box], text: [CGRect] = [], faintText: [CGRect] = [], threshold: Double, image: CGImage, fillGaps: Bool = true) -> PanelResult {
+        var r = steps(raw, text: text, threshold: threshold, image: image, fillGaps: fillGaps)
+        // Last of all, so that wider panels change neither their order nor whether they are trusted.
+        r.panels = fitLettering(r.panels, text: text + faintText)
+        return r
+    }
+
+    private static func steps(_ raw: [Box], text: [CGRect], threshold: Double, image: CGImage, fillGaps: Bool) -> PanelResult {
         let page = CGRect(x: 0, y: 0, width: 1, height: 1)
         var kept: [Box] = []
         for b in raw.sorted(by: { $0.score > $1.score }) where b.score >= threshold {
@@ -107,6 +114,37 @@ public enum PanelCleanup {
         while q.height > 0.05, ink(CGRect(x: q.minX, y: q.minY, width: q.width, height: 2 * step)) < 0.05 { q.origin.y += step; q.size.height -= step }
         while q.height > 0.05, ink(CGRect(x: q.minX, y: q.maxY - 2 * step, width: q.width, height: 2 * step)) < 0.05 { q.size.height -= step }
         return q.width > 0.15 && q.height > 0.08 && q.area > 0.04 && ink(q) > 0.4 ? q : nil
+    }
+
+    /// Widens panels so that no balloon or caption is cut by a panel's edge. A little of the neighbour in view is better than half a sentence.
+    static func fitLettering(_ panels: [CGRect], text: [CGRect]) -> [CGRect] {
+        var out = panels
+        let page = CGRect(x: 0, y: 0, width: 1, height: 1)
+        /// Whether panel `i` can take the lettering in without becoming mostly something else.
+        func widened(_ i: Int, _ t: CGRect) -> CGRect? {
+            let bigger = out[i].union(t.insetBy(dx: -0.004, dy: -0.003)).intersection(page)
+            guard bigger.area < 1.6 * panels[i].area else { return nil }
+            let fits = panels.indices.allSatisfy { j in
+                // Nothing changes for a panel lying on this one, or one that this one lies on.
+                j == i || panels[j].fraction(inside: panels[i]) > 0.8 || panels[i].fraction(inside: panels[j]) > 0.8
+                    || bigger.overlap(panels[j]) - panels[i].overlap(panels[j]) < 0.4 * panels[j].area
+            }
+            return fits ? bigger : nil
+        }
+        for t in text where t.area > 0 {
+            func cut(_ i: Int) -> Bool { t.fraction(inside: out[i]) < 0.985 }
+            // Lettering just outside a panel counts as touching it.
+            let touching = panels.indices.filter { t.overlap(panels[$0].insetBy(dx: -0.015, dy: -0.01)) > 0.05 * t.area }.sorted { t.fraction(inside: panels[$0]) > t.fraction(inside: panels[$1]) }
+            if touching.allSatisfy(cut) {
+                for i in touching { if let r = widened(i, t) { out[i] = r; break } }
+            } else {
+                // Whole in the big picture, but cut by the edge of an inset that it belongs to.
+                for i in touching where cut(i) && t.fraction(inside: panels[i]) > 0.4 && panels.contains(where: { $0 != panels[i] && panels[i].fraction(inside: $0) > 0.8 }) {
+                    if let r = widened(i, t) { out[i] = r }
+                }
+            }
+        }
+        return out
     }
 
     /// Where neighbours cover the whole of one side of a panel, that side belongs to them: pull the panel's edge back to theirs.
@@ -215,7 +253,7 @@ public final class ModelDetector: @unchecked Sendable {   // MLModel predictions
 
     public func detect(_ image: CGImage, threshold: Double = 0.5) throws -> PanelResult {
         let b = try boxes(image)
-        var r = PanelCleanup.clean(b.panels, text: b.text.filter { $0.score > 0.5 }.map(\.rect), threshold: threshold, image: image)
+        var r = PanelCleanup.clean(b.panels, text: b.text.filter { $0.score > 0.5 }.map(\.rect), faintText: b.text.filter { $0.score > 0.3 && $0.score <= 0.5 }.map(\.rect), threshold: threshold, image: image)
         if r.steps.isEmpty {
             r.closeUps = CloseUp.parts(panels: b.panels, text: b.text, image: image)
             r.shape = CGSize(width: image.width, height: image.height)

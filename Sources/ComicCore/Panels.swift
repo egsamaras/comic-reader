@@ -33,6 +33,7 @@ extension CGRect {
 public enum PanelOrder {
     public static func sort(_ panels: [CGRect]) -> [CGRect] {
         // An inset is read straight after the panel it sits in, unless it opens that panel from the top-left corner.
+        // Insets in one row or stack with that opening one are read with it, so the big picture never interrupts them.
         // Everything inside a top-level panel goes with it; the recursion sorts out insets within insets.
         let parent = panels.indices.map { i in
             panels.indices.filter { $0 != i && panels[$0].area > panels[i].area * 1.3 && panels[i].fraction(inside: panels[$0]) > 0.8 }.min { panels[$0].area < panels[$1].area }
@@ -56,7 +57,18 @@ public enum PanelOrder {
         return order.flatMap { i -> [CGRect] in
             let p = panels[i], inside = sort(children[i] ?? [])
             let opens = { (c: CGRect) in c.minX - p.minX < p.width * 0.12 && c.minY - p.minY < p.height * 0.12 }
-            return inside.filter(opens) + [p] + inside.filter { !opens($0) }
+            var first = Set(inside.indices.filter { opens(inside[$0]) }), found = true
+            while found {
+                let more = inside.indices.filter { i in !first.contains(i) && first.contains { goTogether(inside[$0], inside[i]) } }
+                first.formUnion(more); found = !more.isEmpty
+            }
+            return inside.indices.filter(first.contains).map { inside[$0] } + [p] + inside.indices.filter { !first.contains($0) }.map { inside[$0] }
+        }
+
+        /// Side by side in a row, or one close below the other.
+        func goTogether(_ a: CGRect, _ b: CGRect) -> Bool {
+            let across = min(a.maxX, b.maxX) - max(a.minX, b.minX), down = min(a.maxY, b.maxY) - max(a.minY, b.minY)
+            return down > 0.6 * min(a.height, b.height) && across > -0.1 || across > 0.6 * min(a.width, b.width) && down > -0.04
         }
 
         func cut(_ set: [Int]) -> [Int] {

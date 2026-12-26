@@ -26,6 +26,18 @@ private func r(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect { C
         #expect(PanelOrder.sort([late, page]) == [page, late])
         #expect(PanelOrder.sort([page, late, opening]) == [opening, page, late])
     }
+    /// The big picture used to come up between the small ones lying on it.
+    @Test func insetsInARowOrStackAreReadTogether() {
+        let big = r(0, 0, 1, 1), row = [r(0.04, 0.03, 0.25, 0.3), r(0.32, 0.03, 0.25, 0.3), r(0.6, 0.04, 0.25, 0.3)]
+        #expect(PanelOrder.sort([big] + row.reversed()) == row + [big])
+        let stack = [r(0.02, 0.02, 0.3, 0.28), r(0.02, 0.32, 0.3, 0.28), r(0.02, 0.62, 0.3, 0.28)]
+        #expect(PanelOrder.sort([big] + stack.reversed()) == stack + [big])
+        // One further off still comes after the big picture, and so does a row that does not open it.
+        let far = r(0.6, 0.7, 0.3, 0.25)
+        #expect(PanelOrder.sort([far, big] + row) == row + [big, far])
+        let low = [r(0.05, 0.7, 0.25, 0.25), r(0.35, 0.7, 0.25, 0.25)]
+        #expect(PanelOrder.sort(low + [big]) == [big] + low)
+    }
     @Test func anInsetWithinAnInset() {
         let page = r(0, 0, 1, 1), big = r(0.4, 0.4, 0.5, 0.5), small = r(0.6, 0.6, 0.2, 0.2)
         #expect(PanelOrder.sort([small, big, page]) == [page, big, small])
@@ -191,6 +203,41 @@ private func r(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect { C
         let two = [r(0.05, 0.08, 0.9, 0.4), r(0.05, 0.53, 0.9, 0.42)], caption = r(0.05, 0.05, 0.4, 0.05)
         let out = PanelCleanup.clean(two.map { box($0) }, text: [caption], threshold: 0.5, image: page(two + [caption]))
         #expect(out.steps.count == 2 && caption.fraction(inside: out.panels[0]) > 0.98)
+    }
+
+    @Test func aBalloonAcrossTwoPanelsIsWholeInOneOfThem() {
+        let two = [r(0.05, 0.05, 0.43, 0.9), r(0.52, 0.05, 0.43, 0.9)], balloon = r(0.40, 0.1, 0.16, 0.1)
+        let out = PanelCleanup.fitLettering(two, text: [balloon])
+        #expect(out[0].contains(balloon) && out[1] == two[1])
+        // Lettering already whole somewhere, or nowhere near a panel, changes nothing.
+        #expect(PanelCleanup.fitLettering(two, text: [r(0.1, 0.1, 0.2, 0.1)]) == two)
+        #expect(PanelCleanup.fitLettering([two[0]], text: [r(0.7, 0.1, 0.2, 0.1)]) == [two[0]])
+        #expect(PanelCleanup.fitLettering([], text: [balloon]).isEmpty)
+    }
+
+    @Test func aBalloonCutByAnInsetIsShownWithTheInset() {
+        let big = r(0.05, 0.05, 0.9, 0.9), inset = r(0.6, 0.6, 0.3, 0.25), own = r(0.62, 0.55, 0.15, 0.1)
+        #expect(PanelCleanup.fitLettering([big, inset], text: [own])[1].contains(own))
+        // A balloon mostly outside the inset belongs to the big picture.
+        #expect(PanelCleanup.fitLettering([big, inset], text: [r(0.62, 0.48, 0.15, 0.14)]) == [big, inset])
+    }
+
+    @Test func aBalloonJustOutsideAPanelIsShownWithIt() {
+        let panel = r(0.05, 0.2, 0.9, 0.5), above = r(0.1, 0.17, 0.2, 0.029)
+        #expect(PanelCleanup.fitLettering([panel], text: [above])[0].contains(above))
+    }
+
+    @Test func aPanelNeverSwellsOverItsNeighbourForLettering() {
+        let rows = [r(0.05, 0.05, 0.9, 0.2), r(0.05, 0.27, 0.9, 0.2)], banner = r(0.1, 0.1, 0.8, 0.35)
+        #expect(PanelCleanup.fitLettering(rows, text: [banner]) == rows)
+    }
+
+    @Test func wideningChangesNeitherOrderNorTrust() {
+        let two = [r(0.05, 0.05, 0.43, 0.9), r(0.52, 0.05, 0.43, 0.9)], image = page(two)
+        let plain = PanelCleanup.clean(two.map { box($0) }, threshold: 0.5, image: image)
+        let faint = PanelCleanup.clean(two.map { box($0) }, faintText: [r(0.40, 0.1, 0.16, 0.1)], threshold: 0.5, image: image)
+        #expect(plain.confident && faint.confident && faint.steps.count == 2)
+        #expect(faint.panels[0].width > plain.panels[0].width + 0.05 && faint.panels[1] == plain.panels[1])
     }
 
     @Test func aBoxDrawnTooSmallGrowsToTheGutter() {
