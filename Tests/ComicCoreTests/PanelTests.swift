@@ -156,6 +156,87 @@ private func r(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect { C
         #expect(PanelCleanup.trimCovered(inset) == inset)
     }
 
+    /// A page drawn from back to front, each picture in its own grey and with a dark frame if it has one.
+    private func layered(_ pictures: [(rect: CGRect, grey: CGFloat, framed: Bool)], ground: CGFloat = 1) -> CGImage {
+        let c = CGContext(data: nil, width: 800, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.setFillColor(CGColor(gray: ground, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 800, height: 1200))
+        for p in pictures {
+            let q = CGRect(x: p.rect.minX * 800, y: (1 - p.rect.maxY) * 1200, width: p.rect.width * 800, height: p.rect.height * 1200)
+            c.setFillColor(CGColor(gray: p.grey, alpha: 1)); c.fill(q)
+            if p.framed { c.setStrokeColor(CGColor(gray: 0, alpha: 1)); c.setLineWidth(5); c.stroke(q) }
+        }
+        return c.makeImage()!
+    }
+
+    @Test func aFramedPictureLyingOnABiggerOneKeepsItsTop() {
+        let big = r(0.02, 0.02, 0.96, 0.55), low = r(0.1, 0.47, 0.35, 0.48), other = r(0.55, 0.6, 0.4, 0.35)
+        let image = layered([(big, 0.6, false), (low, 0.8, true), (other, 0.8, true)])
+        let out = PanelCleanup.clean([box(big), box(low), box(other)], threshold: 0.5, image: image)
+        #expect(out.steps.count == 3 && low.fraction(inside: out.steps[1]) > 0.97, "\(out)")
+        // The same boxes on a page where the picture really starts below the big one: the overlap is the detector's mistake.
+        let below = layered([(low, 0.8, false), (other, 0.8, true), (big, 0.6, true)])
+        let cut = PanelCleanup.clean([box(big), box(low), box(other)], threshold: 0.5, image: below)
+        #expect(cut.steps.count == 3 && cut.steps[1].minY > 0.55, "\(cut)")
+    }
+
+    @Test func overlappingPanelsAreTidyOnlyWhenTheUpperOneIsFramed() throws {
+        let big = r(0.05, 0.05, 0.9, 0.5), low = r(0.3, 0.45, 0.3, 0.3), bottom = r(0.05, 0.57, 0.9, 0.38)
+        let framed = try #require(PageRaster(layered([(big, 0.6, false), (low, 0.9, true)]), longest: 900)), plain = try #require(PageRaster(page([big]), longest: 900))
+        #expect(PanelCleanup.isTidy([big, low], on: framed))
+        #expect(!PanelCleanup.isTidy([big, low], on: plain) && !PanelCleanup.isTidy([big, low]))
+        // Wholly across two others, so its place in the order is a guess.
+        #expect(!PanelCleanup.isTidy([big, r(0.3, 0.42, 0.3, 0.3), bottom], on: framed))
+    }
+
+    @Test func emptyBackgroundIsNotAStep() {
+        // Beside the first picture there is only plain colour, unlike the rest of the page.
+        let first = r(0.03, 0.03, 0.62, 0.25), big = r(0, 0.3, 1, 0.7), inset = r(0.3, 0.35, 0.5, 0.2)
+        let image = layered([(big, 0.3, false), (r(0, 0, 1, 0.3), 0.6, false), (first, 0.85, true), (inset, 0.85, true)])
+        let out = PanelCleanup.clean([box(first), box(big, 0.8), box(inset)], threshold: 0.5, image: image)
+        #expect(out.steps.count == 3 && !out.panels.contains { $0.minX > 0.6 && $0.maxY < 0.32 }, "\(out)")
+    }
+
+    @Test func theRestOfAPictureIsJoinedToIt() throws {
+        let picture = r(0.05, 0.3, 0.4, 0.65), found = r(0.05, 0.45, 0.4, 0.5), rest = r(0.05, 0.3, 0.4, 0.15)
+        let one = try #require(PageRaster(page([picture]), longest: 900))
+        #expect(PanelCleanup.continues(found, into: rest, raw: [], seen: false, raster: one))
+        // A gutter between them, or a space that does not line up, makes it a panel of its own.
+        let two = try #require(PageRaster(page([r(0.05, 0.3, 0.4, 0.14), r(0.05, 0.46, 0.4, 0.49)]), longest: 900))
+        #expect(!PanelCleanup.continues(r(0.05, 0.46, 0.4, 0.49), into: r(0.05, 0.3, 0.4, 0.14), raw: [], seen: false, raster: two))
+        #expect(!PanelCleanup.continues(found, into: r(0.05, 0.3, 0.9, 0.15), raw: [], seen: false, raster: one))
+    }
+
+    @Test func aThinLineDoesNotCutAPanelTheDetectorIsSureOf() {
+        let all = r(0.05, 0.05, 0.9, 0.9)
+        func split(_ gap: CGFloat, _ sure: Bool) -> Int {
+            GutterDetector.split([all], certain: [sure], image: page([r(0.05, 0.05, 0.9, 0.45 - gap / 2), r(0.05, 0.5 + gap / 2, 0.9, 0.45 - gap / 2)])).count
+        }
+        #expect(split(0.004, false) == 2 && split(0.004, true) == 1)
+        #expect(split(0.015, true) == 2)
+    }
+
+    @Test func letteringOfAHalfSeenPanelDoesNotStretchItsNeighbour() {
+        // Pictures run off the page, so there is no plain border to tell what was left out.
+        let bled: [(rect: CGRect, grey: CGFloat, framed: Bool)] = [(r(0, 0, 0.49, 0.35), 0.3, false), (r(0.51, 0, 0.49, 0.35), 0.4, false), (r(0, 0.79, 0.49, 0.21), 0.5, false), (r(0.51, 0.79, 0.49, 0.21), 0.6, false)]
+        let left = r(0.05, 0.38, 0.43, 0.25), right = r(0.52, 0.38, 0.43, 0.25), missed = r(0.05, 0.66, 0.6, 0.1), balloon = r(0.1, 0.665, 0.2, 0.08)
+        let image = layered(bled + [left, right, missed].map { ($0, 0.4, false) })
+        let out = PanelCleanup.clean(bled.map { box($0.rect) } + [box(left), box(right), box(missed, 0.4)], text: [balloon], threshold: 0.5, image: image)
+        #expect(out.steps.count == 7 && out.steps.contains { $0.iou(left) > 0.9 } && out.steps.contains { $0.iou(missed) > 0.8 }, "\(out)")
+    }
+
+    @Test func oneInsetIsNotFoundTwice() {
+        let big = r(0.05, 0.05, 0.9, 0.42), low = r(0.05, 0.53, 0.9, 0.42), inset = r(0.6, 0.1, 0.25, 0.25)
+        let image = layered([(big, 0.6, false), (low, 0.6, false), (inset, 0.9, true)])
+        let out = PanelCleanup.clean([box(big), box(low), box(inset, 0.75), box(r(0.6, 0.1, 0.25, 0.2), 0.35)], threshold: 0.5, image: image)
+        #expect(out.panels.count == 3, "\(out)")
+    }
+
+    @Test func aStripAcrossTheTopOfOnePictureIsReadBeforeIt() {
+        // Four fifths of the strip lies on the picture below it, and only on that one.
+        let strip = r(0.05, 0.27, 0.9, 0.1), big = r(0.02, 0.293, 0.96, 0.68), insets = [r(0.7, 0.4, 0.22, 0.15), r(0.7, 0.6, 0.22, 0.15)]
+        #expect(PanelOrder.sort(([big, strip] + insets).reversed()) == [strip, big] + insets)
+    }
+
     @Test func twoOverlappingPartsOfOnePanelAreJoined() {
         let parts = [box(r(0.05, 0.05, 0.9, 0.5)), box(r(0.05, 0.4, 0.9, 0.5), 0.6)]
         #expect(PanelCleanup.joinHalves(parts).map(\.rect) == [r(0.05, 0.05, 0.9, 0.85)])

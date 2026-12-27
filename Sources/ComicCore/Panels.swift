@@ -47,7 +47,7 @@ public enum PanelOrder {
         // A picture lying across several panels says nothing about how the page divides. It is read after the last of them.
         let across = top.filter { i in
             let under = top.filter { $0 != i && panels[$0].area > panels[i].area * 1.3 }
-            return under.reduce(0) { $0 + panels[$1].overlap(panels[i]) } > 0.75 * panels[i].area
+            return under.count { panels[$0].overlap(panels[i]) > 0.1 * panels[i].area } > 1 && under.reduce(0) { $0 + panels[$1].overlap(panels[i]) } > 0.75 * panels[i].area
         }
         var order = cut(top.filter { !across.contains($0) })
         for i in across {
@@ -151,23 +151,40 @@ struct PageRaster {
         return Double(hit) > 0.6 * Double(n)   // one bled panel still leaves a plain border
     }
 
+    /// The straightest sharp edge running between two places, found within a few pixels, as a share of its length.
+    /// `at` is where it should be across the page and `from`...`to` the stretch it should cover, all as fractions of the page.
+    func border(at: ClosedRange<CGFloat>, from: CGFloat, to: CGFloat, vertical: Bool, contrast: Int = 300) -> Double {
+        func light(_ x: Int, _ y: Int) -> Int { let i = 4 * (y * width + x); return Int(pixels[i]) * 3 + Int(pixels[i + 1]) * 6 + Int(pixels[i + 2]) }
+        let across = CGFloat(vertical ? width : height), along = CGFloat(vertical ? height : width), limit = vertical ? width : height, reach = 5
+        let a = max(0, Int(from * along)), b = min(vertical ? height : width, Int(to * along))
+        var best = 0
+        let low = max(1, min(limit - 2, Int(at.lowerBound * across) - reach)), high = max(low, min(limit - 2, Int(at.upperBound * across) + reach))
+        for k in low...high {
+            var n = 0
+            for i in a..<max(a, b) { if abs(vertical ? light(k + 1, i) - light(k - 1, i) : light(i, k + 1) - light(i, k - 1)) > contrast { n += 1 } }
+            best = max(best, n)
+        }
+        return Double(best) / Double(max(1, b - a))
+    }
+
     /// How much of each side of a rectangle (left, right, top, bottom) has a sharp straight edge on or very near it.
     func edges(_ q: CGRect) -> [Double] {
-        func light(_ x: Int, _ y: Int) -> Int { let i = 4 * (y * width + x); return Int(pixels[i]) * 3 + Int(pixels[i + 1]) * 6 + Int(pixels[i + 2]) }
-        let x0 = Int(q.minX * Double(width)), x1 = Int(q.maxX * Double(width)), y0 = Int(q.minY * Double(height)), y1 = Int(q.maxY * Double(height)), reach = 5
-        func side(_ at: Int, _ from: Int, _ to: Int, vertical: Bool) -> Double {
-            let limit = vertical ? width : height
-            var best = 0
-            for k in max(1, at - reach)...max(1, min(limit - 2, at + reach)) {
-                var n = 0
-                for i in from..<to { if abs(vertical ? light(k + 1, i) - light(k - 1, i) : light(i, k + 1) - light(i, k - 1)) > 300 { n += 1 } }
-                best = max(best, n)
-            }
-            return Double(best) / Double(max(1, to - from))
-        }
-        return [side(x0, y0, y1, vertical: true), side(x1, y0, y1, vertical: true), side(y0, x0, x1, vertical: false), side(y1, x0, x1, vertical: false)]
+        [border(at: q.minX...q.minX, from: q.minY, to: q.maxY, vertical: true), border(at: q.maxX...q.maxX, from: q.minY, to: q.maxY, vertical: true),
+         border(at: q.minY...q.minY, from: q.minX, to: q.maxX, vertical: false), border(at: q.maxY...q.maxY, from: q.minX, to: q.maxX, vertical: false)]
     }
     func framed(_ q: CGRect) -> Bool { let e = edges(q).sorted(); return e[1] > 0.6 && e.reduce(0, +) > 2.4 }
+
+    /// Whether there is nothing to see in a part of the page: no lines, and no frame round it either.
+    func isBlank(_ q: CGRect) -> Bool {
+        // The neighbours' frames may run just inside it.
+        let i = q.insetBy(dx: 0.012, dy: 0.012)
+        let x0 = max(1, Int(i.minX * Double(width))), x1 = min(width - 1, Int(i.maxX * Double(width))), y0 = max(1, Int(i.minY * Double(height))), y1 = min(height - 1, Int(i.maxY * Double(height)))
+        guard x1 > x0, y1 > y0 else { return true }
+        func light(_ x: Int, _ y: Int) -> Int { let i = 4 * (y * width + x); return Int(pixels[i]) * 3 + Int(pixels[i + 1]) * 6 + Int(pixels[i + 2]) }
+        var lines = 0
+        for y in y0..<y1 { for x in x0..<x1 where abs(light(x + 1, y) - light(x - 1, y)) > 200 || abs(light(x, y + 1) - light(x, y - 1)) > 200 { lines += 1 } }
+        return Double(lines) < 0.01 * Double((x1 - x0) * (y1 - y0)) && edges(q).filter { $0 > 0.6 }.count < 3
+    }
 
     /// The most common colour around the page's outer edge.
     var edgeColour: (Int, Int, Int) {
@@ -249,11 +266,12 @@ public enum GutterDetector {
     }
 
     /// Cuts a box in two or more where a hard-edged gutter runs right across it. For panels a learned detector joined together.
-    static func split(_ rects: [CGRect], text: [CGRect] = [], image: CGImage) -> [CGRect] {
+    /// `certain` marks boxes the detector was sure of. Those are cut only at a wide gutter: a thin plain line in them is a post, a shadow or the space between two balloons.
+    static func split(_ rects: [CGRect], certain: [Bool] = [], text: [CGRect] = [], image: CGImage) -> [CGRect] {
         guard let r = PageRaster(image, longest: 900) else { return rects }
         let e = r.edgeColour, passes = (abs(e.0 - 252) + abs(e.1 - 252) + abs(e.2 - 252) < 45 ? [e] : [e, (252, 252, 252)]).map { Pass(r, $0) }
         let w = Double(r.width), h = Double(r.height)
-        func halve(_ q: CGRect, _ depth: Int) -> [CGRect] {
+        func halve(_ q: CGRect, _ depth: Int, _ sure: Bool) -> [CGRect] {
             // Look a little inside the box, so its own border does not count.
             let b = Box(x0: max(0, Int(q.minX * w) + 3), y0: max(0, Int(q.minY * h) + 3), x1: min(r.width, Int(q.maxX * w) - 3), y1: min(r.height, Int(q.maxY * h) - 3))
             guard depth < 4, b.w > 40, b.h > 40 else { return [q] }
@@ -266,19 +284,19 @@ public enum GutterDetector {
                                          : CGRect(x: q.minX, y: Double(b.y0 + g.0) / h, width: q.width, height: Double(g.1 - g.0) / h)
                     return text.reduce(0) { $0 + $1.overlap(strip) } > 0.3 * strip.area
                 }
-                guard let (from, to) = pass.strips(b, vertical: vertical, loose: true).first(where: { $0.0 > least && $0.1 < size - least && $0.1 - $0.0 < max(r.width, r.height) / 20 && !throughText($0) }) else { continue }
+                guard let (from, to) = pass.strips(b, vertical: vertical, loose: true).first(where: { $0.0 > least && $0.1 < size - least && (!sure || $0.1 - $0.0 >= max(r.width, r.height) / 150) && $0.1 - $0.0 < max(r.width, r.height) / 20 && !throughText($0) }) else { continue }
                 if vertical {
                     let x0 = Double(b.x0 + from) / w, x1 = Double(b.x0 + to) / w
-                    return halve(CGRect(x: q.minX, y: q.minY, width: x0 - q.minX, height: q.height), depth + 1) + halve(CGRect(x: x1, y: q.minY, width: q.maxX - x1, height: q.height), depth + 1)
+                    return halve(CGRect(x: q.minX, y: q.minY, width: x0 - q.minX, height: q.height), depth + 1, sure) + halve(CGRect(x: x1, y: q.minY, width: q.maxX - x1, height: q.height), depth + 1, sure)
                 }
                 let y0 = Double(b.y0 + from) / h, y1 = Double(b.y0 + to) / h
-                return halve(CGRect(x: q.minX, y: q.minY, width: q.width, height: y0 - q.minY), depth + 1) + halve(CGRect(x: q.minX, y: y1, width: q.width, height: q.maxY - y1), depth + 1)
+                return halve(CGRect(x: q.minX, y: q.minY, width: q.width, height: y0 - q.minY), depth + 1, sure) + halve(CGRect(x: q.minX, y: y1, width: q.width, height: q.maxY - y1), depth + 1, sure)
             } }
             return [q]
         }
         return rects.enumerated().flatMap { i, q in
             // A panel with others drawn on top of it is left alone.
-            rects.enumerated().contains { $0.offset != i && $0.element.fraction(inside: q) > 0.5 } ? [q] : halve(q, 0)
+            rects.enumerated().contains { $0.offset != i && $0.element.fraction(inside: q) > 0.5 } ? [q] : halve(q, 0, i < certain.count && certain[i])
         }
     }
 
