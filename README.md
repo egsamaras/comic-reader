@@ -25,7 +25,7 @@ This is a personal project, made for left-to-right comics on one Mac. It comes w
 
 Needs macOS 27 and a Mac with Apple silicon (M1 or later).
 
-1. Download `Comic-Reader-1.1.zip` from the [latest release](https://github.com/egsamaras/comic-reader/releases/latest) and open it.
+1. Download `Comic-Reader-1.2.zip` from the [latest release](https://github.com/egsamaras/comic-reader/releases/latest) and open it.
 2. Drag Comic Reader into Applications and open it. macOS will refuse the first time, because the app is not checked by Apple (that needs a paid developer account).
 3. Go to System Settings > Privacy & Security, scroll down to the message about Comic Reader and click Open Anyway. This is needed once for each version.
 
