@@ -23,7 +23,7 @@ struct ReaderView: View {
             if let m = model.message { card { Text(m).multilineTextAlignment(.center); Button("OK") { _ = model.dismiss() } } }
             if let offer = model.offer { OfferCard(model: model, offer: offer) }
             if let typed = model.goToText { GoToCard(typed: typed, count: model.pageCount) }
-            if model.helpVisible { HelpCard() }
+            if model.helpVisible { HelpCard(rightToLeft: model.rightToLeft) }
         }
         .overlay(alignment: .bottom) {
             if model.comic != nil, model.edit == nil {
@@ -58,19 +58,20 @@ struct ControlBar: View {
 
     var body: some View {
         HStack(spacing: compact ? 11 : 16) {
-            button("chevron.left", model.panelMode ? "Previous panel (←)" : "Previous page (←)") { model.previous() }
+            arrow("chevron.left", "←", on: model.rightToLeft)
             VStack(spacing: 5) {
                 Text("\(model.pageText.split(separator: " ").last!) of \(model.pageCount)").monospacedDigit().font(.callout).fixedSize()
                 if model.panelMode { Text(panelText).monospacedDigit().font(.caption).foregroundStyle(.secondary).fixedSize() }
                 if model.double, model.pairs == nil { Text("Measuring pages…").font(.caption).foregroundStyle(.secondary).fixedSize() }
                 ProgressView(value: Double(model.sheet.pages.last! + 1), total: Double(max(model.pageCount, 1))).progressViewStyle(.linear).frame(width: compact ? 110 : 150).controlSize(.mini)
+                    .environment(\.layoutDirection, model.rightToLeft ? .rightToLeft : .leftToRight)
             }
             .contentShape(Rectangle())
             .onTapGesture { model.askForPage() }
             .modifier(Titled(title: "Go to page (G)", id: "page", hovered: $hovered))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(model.pageText) of \(model.pageCount)" + (model.panelMode ? ", \(panelText)" : ""))
-            button("chevron.right", model.panelMode ? "Next panel (→)" : "Next page (→)") { model.next() }
+            arrow("chevron.right", "→", on: !model.rightToLeft)
             Divider().frame(height: 20)
             if !compact {
                 ForEach(Array([(FitMode.page, "rectangle.portrait.arrowtriangle.2.inward"), (.height, "arrow.up.and.down"), (.width, "arrow.left.and.right"), (.actual, "1.magnifyingglass")].enumerated()), id: \.element.0) { n, fit in
@@ -108,6 +109,10 @@ struct ControlBar: View {
     }
 
     private var panelText: String { model.stepText }
+
+    private func arrow(_ icon: String, _ key: String, on: Bool) -> some View {
+        button(icon, "\(on ? "Next" : "Previous") \(model.panelMode ? "panel" : "page") (\(key))") { if on { model.next() } else { model.previous() } }
+    }
 
     private func button(_ icon: String, _ title: String, off: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: icon).frame(width: 22, height: 22).contentShape(Rectangle()) }
@@ -194,12 +199,13 @@ private struct PageStrip: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
             }
+            .environment(\.layoutDirection, model.rightToLeft ? .rightToLeft : .leftToRight)
             .frame(height: 158)
             .background(.regularMaterial)
             .onAppear { scroll.scrollTo(model.page, anchor: .center) }
             .onChange(of: model.page) { _, n in scroll.scrollTo(n, anchor: .center) }
         }
-        .id(model.comic?.key)
+        .id("\(model.comic?.key ?? "") \(model.rightToLeft)")
     }
 }
 
@@ -274,17 +280,19 @@ private struct GoToCard: View {
 }
 
 private struct HelpCard: View {
-    private let rows = [
-        ("→  ←", "Next, previous page (also swipe sideways)"), ("Space  ⇧Space", "Scroll down or up, then turn the page"),
+    let rightToLeft: Bool
+    private var rows: [(String, String)] { [
+        (rightToLeft ? "←  →" : "→  ←", "Next, previous page (also swipe sideways)"), ("Space  ⇧Space", "Scroll down or up, then turn the page"),
         ("Home  End", "First, last page (fn ← and fn → on a MacBook)"), ("G", "Go to page"),
-        ("P", "Panel mode: → ← then step through panels (fn ↑ ↓ still turn pages)"), ("Z", "In panel mode, whole page and back (also pinch out and in)"), ("E", "Edit this page's panels"),
+        ("P", "Panel mode: \(rightToLeft ? "← →" : "→ ←") then step through panels (fn ↑ ↓ still turn pages)"), ("Z", "In panel mode, whole page and back (also pinch out and in)"), ("E", "Edit this page's panels"),
         ("D", "Two pages side by side"), ("S", "Shift the pairs by one page, when the wrong pages face each other"),
+        ("M", "Read right to left, like manga, and back"),
         ("R  ⇧R", "Rotate every page right, left (stays until you change it)"), ("T", "Page strip"),
         ("1  2  3  4", "Whole page, fit height, fit width, actual size"), ("+  −  0", "Zoom in, out, reset (also pinch)"),
         ("⇧ + arrows", "Move around when zoomed (also two-finger drag)"), ("Hold L", "Loupe under the pointer"),
         ("⌘C", "Copy text selected on the page (drag over the lettering)"),
         ("F", "Full screen"), ("Esc", "Close whatever is open, then leave full screen"), ("⌘[  ⌘]", "Previous, next comic in the folder"),
-    ]
+    ] }
     var body: some View {
         card {
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {

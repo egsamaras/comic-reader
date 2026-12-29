@@ -26,7 +26,9 @@ public struct PanelEdit: Equatable, Sendable {
     private var undone: [[CGRect]] = [], done: [[CGRect]] = []
     private var drag: Drag?, start = CGPoint.zero, before: [CGRect] = [], moved = false
 
-    public init(_ panels: [CGRect]) { self.panels = panels }
+    private let rightToLeft: Bool
+
+    public init(_ panels: [CGRect], rightToLeft: Bool = false) { self.panels = panels; self.rightToLeft = rightToLeft }
 
     public var canUndo: Bool { !done.isEmpty }
     public var canRedo: Bool { !undone.isEmpty }
@@ -87,7 +89,7 @@ public struct PanelEdit: Equatable, Sendable {
 
     /// A new panel goes after the one read just before it, leaving any order already chosen alone.
     private func place(for r: CGRect) -> Int {
-        let order = PanelOrder.sort(panels + [r])
+        let order = PanelOrder.sort(panels + [r], rightToLeft: rightToLeft)
         guard let i = order.firstIndex(of: r), i > 0 else { return 0 }
         return (panels.firstIndex(of: order[i - 1]) ?? panels.count - 1) + 1
     }

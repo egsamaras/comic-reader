@@ -4,7 +4,7 @@ import CoreGraphics
 /// What is on screen at once: one page, or two side by side drawn at the same height.
 public struct Sheet: Equatable, Sendable {
     public static let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
-    /// One or two page numbers, left to right.
+    /// One or two page numbers, in reading order.
     public let pages: [Int]
     /// How the whole sheet is turned; the pages of a pair turn together, like a book.
     public let rotation: Rotation
@@ -18,15 +18,17 @@ public struct Sheet: Equatable, Sendable {
         pages = [page]; self.rotation = rotation; canvas = size.map(rotation.apply); parts = [Self.whole]
     }
 
+    /// Two facing pages, the first of them on the left, or on the right in a comic read right to left.
     /// A page that could not be measured takes its partner's shape.
-    public init(left: Int, _ a: CGSize?, right: Int, _ b: CGSize?, rotation: Rotation = .none) {
-        let l = a ?? b ?? CGSize(width: 1000, height: 1500), r = b ?? l
-        let height = max(l.height, r.height), lw = l.width * height / l.height, rw = r.width * height / r.height
-        let seam = lw / (lw + rw)
-        pages = [left, right]
+    public init(first: Int, _ a: CGSize?, second: Int, _ b: CGSize?, rotation: Rotation = .none, rightToLeft: Bool = false) {
+        let a = a ?? b ?? CGSize(width: 1000, height: 1500), b = b ?? a
+        let height = max(a.height, b.height), aw = a.width * height / a.height, bw = b.width * height / b.height
+        let share = aw / (aw + bw)
+        pages = [first, second]
         self.rotation = rotation
-        canvas = rotation.apply(CGSize(width: lw + rw, height: height))
-        parts = [CGRect(x: 0, y: 0, width: seam, height: 1), CGRect(x: seam, y: 0, width: 1 - seam, height: 1)].map(rotation.apply)
+        canvas = rotation.apply(CGSize(width: aw + bw, height: height))
+        parts = [CGRect(x: rightToLeft ? 1 - share : 0, y: 0, width: share, height: 1),
+                 CGRect(x: rightToLeft ? 0 : share, y: 0, width: 1 - share, height: 1)].map(rotation.apply)
     }
 
     public func part(_ page: Int) -> CGRect { pages.firstIndex(of: page).map { parts[$0] } ?? Self.whole }
@@ -40,7 +42,7 @@ public struct Sheet: Equatable, Sendable {
 /// Which pages of a comic face each other.
 ///
 /// The cover is alone, and so is every page wider than it is tall. The pages between those are paired. A wide page always
-/// begins on a left-hand page, so a run that ends at one is paired back from it; the last run is paired forward.
+/// begins on the side a pair begins on, so a run that ends at one is paired back from it; the last run is paired forward.
 public struct PagePairs: Equatable, Sendable {
     public let sizes: [CGSize?]
     public private(set) var sheets: [Sheet] = []
@@ -48,7 +50,7 @@ public struct PagePairs: Equatable, Sendable {
     private var runs: [Range<Int>] = []
 
     /// `shifted` holds the first page of every run whose pairing is moved along by one page.
-    public init(sizes: [CGSize?], shifted: Set<Int> = [], rotation: Rotation = .none) {
+    public init(sizes: [CGSize?], shifted: Set<Int> = [], rotation: Rotation = .none, rightToLeft: Bool = false) {
         self.sizes = sizes
         func isWide(_ n: Int) -> Bool { sizes[n].map { $0.width > $0.height } ?? false }
         func alone(_ n: Int) { sheets.append(Sheet(n, size: sizes[n], rotation: rotation)) }
@@ -60,7 +62,7 @@ public struct PagePairs: Equatable, Sendable {
             let pairsBack = end < sizes.count && (end - n) % 2 == 1
             var i = n
             if pairsBack != shifted.contains(n) { alone(i); i += 1 }
-            while i + 1 < end { sheets.append(Sheet(left: i, sizes[i], right: i + 1, sizes[i + 1], rotation: rotation)); i += 2 }
+            while i + 1 < end { sheets.append(Sheet(first: i, sizes[i], second: i + 1, sizes[i + 1], rotation: rotation, rightToLeft: rightToLeft)); i += 2 }
             if i < end { alone(i) }
             n = end
         }

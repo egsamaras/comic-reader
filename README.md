@@ -2,12 +2,13 @@
 
 # Comic Reader
 
-A native macOS reader for `.cbz`, `.cbr` and `.cb7` comics that can take you through a page panel by panel. It finds the panels itself, on your Mac; nothing is sent anywhere. There is no library: open comics from Finder.
+A native macOS reader for `.cbz`, `.cbr`, `.cb7` and PDF comics that can take you through a page panel by panel. It finds the panels itself, on your Mac; nothing is sent anywhere. There is no library: open comics from Finder.
 
 ![Panel mode: one panel fills the window and the rest of the page is dimmed](docs/panel-mode.png)
 
 - **Panel mode** (P) steps through the panels in reading order. Pages without clear panels are read in two halves, and covers are shown whole. Any page can be corrected by hand (E).
 - **Trackpad first:** swipe to turn, pinch to zoom, two pages side by side (D), rotate (R).
+- **Right to left** (M), for manga: panels, facing pages, arrow keys, swipes and the page strip all follow. Remembered for each comic.
 - **A bar at the bottom** for the mouse: point at a button to see what it does and its key.
 - **Quick to open:** pages are read straight from the archive, and nothing is unpacked to disk.
 - **Text on the page** can be selected and copied.
@@ -19,7 +20,7 @@ A native macOS reader for `.cbz`, `.cbr` and `.cb7` comics that can take you thr
 
 The comic in these pictures, *The Lamp Keeper*, is drawn by `scripts/make-sample.swift`.
 
-This is a personal project, made for left-to-right comics on one Mac. It comes with no comics.
+This is a personal project, made for one Mac. It comes with no comics.
 
 ## Install
 
@@ -49,7 +50,7 @@ Needs macOS 27 and Xcode 27. Everything runs from the command line. To start:
 
 To install your own build, drag `build/Comic Reader.app` into Applications and open it once. However you installed it:
 
-- **Default app:** macOS normally picks Comic Reader for `.cbz`, `.cbr` and `.cb7` by itself. If another app still opens them, use Comic Reader > Settings > Open Comics With Comic Reader; macOS asks you to confirm.
+- **Default app:** macOS normally picks Comic Reader for `.cbz`, `.cbr` and `.cb7` by itself. If another app still opens them, use Comic Reader > Settings > Open Comics With Comic Reader; macOS asks you to confirm. PDFs keep opening in the app you use for them now; to read one here, use Open With, File > Open, or drop it on the window.
 - **Thumbnails and space-bar preview:** these come with the app. If another comic app has its own, macOS may keep using that one. Turn the other one off in System Settings > General > Login Items & Extensions > Quick Look, then log out and in.
 
 The panel detector (58 MB) is in `Models/rfdetr/`, unchanged from [its own page](https://huggingface.co/forkger/manga-panel-rfdetr).
@@ -71,11 +72,13 @@ Whole real comics can be read through as a test. Use an optimised build, or dete
 | `ComicFixtures` | Makes test comics |
 | `CArchive` | Declarations for the libarchive built into macOS, which has no public headers |
 
-**Opening a page.** `Comic` recognises an archive by its contents, not its name, and lists the pages in natural order. ZIP and RAR pages are read directly from their place in the file. 7-Zip and solid RAR have to be read front to back (`SequentialArchive`). Nothing is unpacked to disk. `PageLoader` decodes the pages on screen and about two either side, at the size the screen needs, and drops the rest.
+**Opening a page.** `Comic` recognises an archive by its contents, not its name, and lists the pages in natural order. ZIP and RAR pages are read directly from their place in the file. 7-Zip and solid RAR have to be read front to back (`SequentialArchive`). PDF pages are drawn by macOS (`PDFPages`); a PDF page has no size in pixels, so it gets one from the sharpest picture on it, and at least 3,300 pixels of height. Nothing is unpacked to disk. `PageLoader` decodes the pages on screen and about two either side, at the size the screen needs, and drops the rest.
 
-**Showing it.** `ReaderModel` holds the state; keys, menus and buttons change it. `PageView` (AppKit) draws it and handles the trackpad. `Viewport` is the geometry: fit, zoom, and the part to focus on. What is on screen is a `Sheet`, one page or two. `PagePairs` decides the pairs: the cover and wide pages stand alone, and a run that ends at a wide page is paired back from it, because a wide page always starts on a left-hand page.
+**Showing it.** `ReaderModel` holds the state; keys, menus and buttons change it. `PageView` (AppKit) draws it and handles the trackpad. `Viewport` is the geometry: fit, zoom, and the part to focus on. What is on screen is a `Sheet`, one page or two. `PagePairs` decides the pairs: the cover and wide pages stand alone, and a run that ends at a wide page is paired back from it, because a wide page always starts on the side a pair starts on.
 
 **Turning.** `Rotation` is how far the pages are turned on screen: one setting for the whole comic, which stays until it is changed. It is passed on to each `Sheet`, so drawing, text and panels all follow it. A pair turns as one, like a book.
+
+**Right to left.** One setting for the whole comic. `Sheet` puts the first page of a pair on the right, and `PanelOrder` sorts the page as if seen in a mirror. Detected panels are stored in left-to-right order and sorted again when read, so changing direction never means detecting again. An order set by hand is kept as it is.
 
 **Panels.** `PanelFinder` looks at the current page and the next few in the background. `ModelDetector` runs the detector, `PanelCleanup` tidies its boxes, and `PanelOrder` sorts them. If fewer than two panels are found, or any is doubtful, the whole page is one step. Before giving up on a page, `PanelCleanup` looks for one clear, box-shaped gap full of art between the panels it found, and takes that as the missing panel if it completes the page. Pages are always looked at as they are in the file, so a turned comic has the same panels in the same order. Where two panels overlap, the one whose own frame shows on the page lies on top and is kept whole; the other gives way. Space with nothing in it never becomes a step, and a space with no border to the picture beside it is taken as part of that picture. Last of all, a panel whose edge cuts a balloon or caption is widened to show it whole. Small pictures lying together on a big one are read one after another, before the big one if they start in its top left corner. Corrections made in the editor always win. After changing detection or clean-up, change `PanelFinder.version` so that old results are not reused.
 
@@ -87,7 +90,7 @@ Whole real comics can be read through as a test. Use an optimised build, or dete
 
 | Folder | Holds | Safe to delete |
 |---|---|---|
-| `comics` | Page, fit, zoom, modes, rotation | Loses your place |
+| `comics` | Page, fit, zoom, modes, rotation, reading direction | Loses your place |
 | `corrections` | Panels you drew or changed | No, it cannot be worked out again |
 | `panels`, `sizes` | Detected panels, page sizes | Yes |
 
@@ -99,7 +102,8 @@ One: the panel detection model, [Manga Panel Detector](https://huggingface.co/fo
 
 ## Known limitations
 
-- Not supported: PDF, EPUB, right-to-left reading, continuous vertical scroll, `ComicInfo.xml`, image adjustments. A `.zip` of images opens, but is never offered as the next comic.
+- Not supported: EPUB, password-protected files, continuous vertical scroll, `ComicInfo.xml`, image adjustments. A `.zip` of images or a PDF opens, but is never offered as the next comic.
+- The reading direction is not detected; press M once. The next comic in the folder keeps it.
 - Panel detection was right on 95 of 100 unseen pages, showed 4 whole and got 1 wrong. Covers, sketch pages and borderless layouts are usually shown whole. Adverts may be stepped through.
 - A panel the detector is only half sure of (50 to 70%) is believed when at least four panels fit together and cover the whole page. In about 3,700 real pages this gave panels to roughly 95 more; a few read slightly oddly, such as two rows shown as one step, and sketch pages may be stepped through.
 - Filling a gap gave panels to 46 of 803 real pages that had been shown whole. 41 read correctly; five had a small flaw, such as one picture shown in two steps. None left a panel out.

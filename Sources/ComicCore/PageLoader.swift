@@ -63,7 +63,7 @@ public extension Comic {
     /// The first page that can be read, decoded to fit `box` pixels: the picture Finder shows for the comic.
     func cover(fitting box: CGSize) -> DecodedPage? {
         for n in pages.indices.prefix(3) {
-            if let d = try? data(forPage: n), let p = ImageDecoder.decode(d, scale: { min(box.width / $0.width, box.height / $0.height) }) { return p }
+            if let p = (try? source(ofPage: n))?.decode(scale: { min(box.width / $0.width, box.height / $0.height) }) { return p }
         }
         return nil
     }
@@ -121,7 +121,7 @@ public final class PageLoader: @unchecked Sendable {
     private var pages: [Int: DecodedPage] = [:]
     private var failed: Set<Int> = []
     private var working: Set<Int> = []
-    private var packed: [(page: Int, data: Data)] = []
+    private var packed: [(page: Int, source: PageSource)] = []
     private var stopped = false
     private var peak = 0
 
@@ -148,13 +148,13 @@ public final class PageLoader: @unchecked Sendable {
 
     public func page(_ n: Int) -> DecodedPage? { lock.withLock { pages[n] } }
     public func hasFailed(_ n: Int) -> Bool { lock.withLock { failed.contains(n) } }
-    /// The page's image file if it is still at hand, and whether it is being read right now.
-    func packedData(_ n: Int) -> (data: Data?, busy: Bool) { lock.withLock { (packed.first { $0.page == n }?.data, working.contains(n)) } }
+    /// What the page is drawn from if it is still at hand, and whether it is being read right now.
+    func packedSource(_ n: Int) -> (source: PageSource?, busy: Bool) { lock.withLock { (packed.first { $0.page == n }?.source, working.contains(n)) } }
     public func stop() { lock.withLock { stopped = true; wanted = []; pages = [:]; packed = [] } }
 
     /// For tests and diagnostics.
     public var usage: (pages: [Int], decodedBytes: Int, packedBytes: Int, peakDecodedBytes: Int, busy: Bool) {
-        lock.withLock { (pages.keys.sorted(), pages.values.reduce(0) { $0 + $1.byteCount }, packed.reduce(0) { $0 + $1.data.count }, peak, !working.isEmpty) }
+        lock.withLock { (pages.keys.sorted(), pages.values.reduce(0) { $0 + $1.byteCount }, packed.reduce(0) { $0 + $1.source.byteCount }, peak, !working.isEmpty) }
     }
 
     private func target(_ n: Int, _ size: CGSize) -> CGFloat {
@@ -184,13 +184,13 @@ public final class PageLoader: @unchecked Sendable {
     }
 
     private func load(_ n: Int) {
-        let (still, kept) = lock.withLock { (wanted.contains(n), packed.first { $0.page == n }?.data) }
+        let (still, kept) = lock.withLock { (wanted.contains(n), packed.first { $0.page == n }?.source) }
         var result: DecodedPage?
         if still {
             autoreleasepool {
-                if let data = kept ?? (try? comic.data(forPage: n)) {
-                    if kept == nil { lock.withLock { keepPacked(n, data) } }
-                    result = ImageDecoder.decode(data) { size in self.lock.withLock { self.target(n, size) } }
+                if let source = kept ?? (try? comic.source(ofPage: n)) {
+                    if kept == nil { lock.withLock { keepPacked(n, source) } }
+                    result = source.decode { size in self.lock.withLock { self.target(n, size) } }
                 }
             }
         }
@@ -205,11 +205,11 @@ public final class PageLoader: @unchecked Sendable {
         pump()
     }
 
-    private func keepPacked(_ n: Int, _ data: Data) {
-        guard !stopped else { return }
-        packed.append((n, data))
-        var total = packed.reduce(0) { $0 + $1.data.count }
-        while total > limits.packedBytes, packed.count > 1 { total -= packed.removeFirst().data.count }
+    private func keepPacked(_ n: Int, _ source: PageSource) {
+        guard !stopped, source.byteCount > 0 else { return }
+        packed.append((n, source))
+        var total = packed.reduce(0) { $0 + $1.source.byteCount }
+        while total > limits.packedBytes, packed.count > 1 { total -= packed.removeFirst().source.byteCount }
     }
 
     /// Drops the pages furthest from the current one until within the limit. Wanted pages always stay.
@@ -252,8 +252,7 @@ public final class ThumbnailLoader: @unchecked Sendable {
                 op.addExecutionBlock { [self, unowned op] in
                     if op.isCancelled { return }
                     autoreleasepool {
-                        guard let data = try? comic.data(forPage: n),
-                              let d = ImageDecoder.decode(data, scale: { CGFloat(Self.height) / $0.height }) else { return }
+                        guard let d = (try? comic.source(ofPage: n))?.decode(scale: { CGFloat(Self.height) / $0.height }) else { return }
                         cache.setObject(d.image, forKey: n as NSNumber, cost: d.byteCount)
                     }
                 }

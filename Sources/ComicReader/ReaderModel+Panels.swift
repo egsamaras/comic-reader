@@ -130,7 +130,7 @@ extension ReaderModel {
 
     private func loadEdit() {
         let corrected = finder?.correction(page), found = finder?.detected(page)
-        edit = PanelEdit((corrected ?? found?.panels ?? []).map(rotation.apply))
+        edit = PanelEdit((corrected ?? found?.panels ?? []).map(rotation.apply), rightToLeft: rightToLeft)
         editStart = corrected
         savedPanels = edit!.panels
         editSource = corrected != nil ? .corrected : found.map(source) ?? .looking

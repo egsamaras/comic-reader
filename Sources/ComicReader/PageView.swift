@@ -194,6 +194,7 @@ final class PageView: NSView {
 
     /// Points the window at the panel, or whole page, that the model says is current.
     private func aim() {
+        port.rightToLeft = model.rightToLeft
         if let f = model.focus { port.setFocus(f.part, margin: f.margin) }
         else if port.focus != nil { port.setFocus(nil, zoom: model.zoom) }
     }
@@ -282,7 +283,7 @@ final class PageView: NSView {
         landing = landAtBottom ? .bottom : .top
         aim()
         request()
-        present(slide: animated && UserDefaults.standard.bool(forKey: Prefs.swipeAnimation) ? (f ? 1 : -1) : 0)
+        present(slide: animated && UserDefaults.standard.bool(forKey: Prefs.swipeAnimation) ? (f != model.rightToLeft ? 1 : -1) : 0)
         hidePointerIfReading()
     }
 
@@ -400,7 +401,7 @@ final class PageView: NSView {
             swipe.threshold = 60 / max(0.1, UserDefaults.standard.double(forKey: Prefs.swipeSensitivity))
             let phase: SwipeTracker.Phase = event.phase.contains(.began) ? .began : event.phase.isDisjoint(with: [.ended, .cancelled]) ? .changed : .ended
             if let turn = swipe.feed(phase, dx: dx, dy: dy) {
-                if turn == .next { model.next(animated: true) } else { model.previous(animated: true) }
+                sideways(right: turn == .fromRight, animated: true)
                 return
             }
         }
@@ -544,8 +545,8 @@ final class PageView: NSView {
             return
         }
         switch event.specialKey {
-        case .rightArrow: return model.next()
-        case .leftArrow: return model.previous()
+        case .rightArrow: return sideways(right: true)
+        case .leftArrow: return sideways(right: false)
         case .pageDown: return model.turn(1)   // a whole page at a time, even in panel mode
         case .pageUp: return model.turn(-1)
         case .downArrow: return port.overflowsY ? pan(0, -80) : model.next()
@@ -568,6 +569,7 @@ final class PageView: NSView {
         case "d": if !event.isARepeat { model.toggleDouble() }
         case "s": if !event.isARepeat { model.shiftPairs() }
         case "l": if !event.isARepeat { setLoupe(true) }
+        case "m": if !event.isARepeat { model.toggleDirection() }
         case "r": if !event.isARepeat { model.rotate(shift ? -1 : 1) }
         case "?", "/": model.helpVisible.toggle()
         case "+", "=": model.zoomStep(in: true)
@@ -608,10 +610,15 @@ final class PageView: NSView {
         switch c {
         case "1"..."9": model.editing { $0.moveSelected(toPlace: Int(c)!) }
         case "[", "]": if let i = edit.selected { model.editing { $0.moveSelected(toPlace: i + 1 + (c == "]" ? 1 : -1)) } }
-        case "0", "+", "=", "-", "l", "p", "z", "d", "s", "r", " ": break
+        case "0", "+", "=", "-", "l", "p", "z", "d", "s", "r", "m", " ": break
         default: return false
         }
         return true
+    }
+
+    /// Towards one side of the page, which is on or back depending on the way the comic is read.
+    private func sideways(right: Bool, animated: Bool = false) {
+        if right != model.rightToLeft { model.next(animated: animated) } else { model.previous(animated: animated) }
     }
 
     private func space(back: Bool) {
@@ -628,7 +635,7 @@ final class PageView: NSView {
 
     private func dropped(_ info: NSDraggingInfo) -> URL? {
         let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
-        return urls?.first { Neighbours.isComic($0) || $0.hasDirectoryPath || $0.pathExtension.lowercased() == "zip" }
+        return urls?.first { Neighbours.isComic($0) || $0.hasDirectoryPath || ["zip", "pdf"].contains($0.pathExtension.lowercased()) }
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropped(sender) == nil ? [] : .copy }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

@@ -34,6 +34,9 @@ public struct Viewport: Equatable, Sendable {
         clamp()
     }
 
+    /// Which top corner a page wider than the window starts from.
+    public var rightToLeft = false
+
     // MARK: Scale (screen points per image pixel)
 
     private var usable: Bool { pageSize.width > 0 && pageSize.height > 0 && viewSize.width > 0 && viewSize.height > 0 }
@@ -92,8 +95,8 @@ public struct Viewport: Equatable, Sendable {
         pageSize = new
         if let wanted { zoom = wanted }
         switch edge {
-        case .top: anchor = CGPoint(x: 0, y: 0)
-        case .bottom: anchor = CGPoint(x: 1, y: 1)
+        case .top: anchor = CGPoint(x: rightToLeft ? 1 : 0, y: 0)
+        case .bottom: anchor = CGPoint(x: rightToLeft ? 0 : 1, y: 1)
         case .keep: break
         }
         clamp()
@@ -153,7 +156,8 @@ public struct Viewport: Equatable, Sendable {
 /// Turns a two-finger trackpad movement into at most one page turn.
 public struct SwipeTracker: Sendable {
     public enum Phase: Sendable { case began, changed, ended }
-    public enum Turn: Sendable { case next, previous }
+    /// Named for where the page comes in from; which of them is the next page depends on the reading direction.
+    public enum Turn: Sendable { case fromRight, fromLeft }
     private enum Axis { case undecided, horizontal, vertical }
 
     /// How far the fingers must travel, in points.
@@ -166,13 +170,13 @@ public struct SwipeTracker: Sendable {
 
     public var isHorizontal: Bool { axis == .horizontal }
 
-    /// `dx` follows scrolling: negative reveals what is to the right, which is the next page.
+    /// `dx` follows scrolling: negative reveals what is to the right.
     public mutating func feed(_ phase: Phase, dx: CGFloat, dy: CGFloat) -> Turn? {
         if phase == .began { x = 0; y = 0; axis = .undecided; done = false }
         x += dx; y += dy
         if axis == .undecided, max(abs(x), abs(y)) > 6 { axis = abs(x) > abs(y) * 1.2 ? .horizontal : .vertical }
         guard axis == .horizontal, !done, abs(x) >= threshold else { return nil }
         done = true
-        return x < 0 ? .next : .previous
+        return x < 0 ? .fromRight : .fromLeft
     }
 }

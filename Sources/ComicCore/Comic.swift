@@ -37,6 +37,7 @@ public final class Comic: Sendable {
         case rar(ByteFile, RarIndex)
         case sequential(SequentialArchive)
         case folder([(url: URL, name: String, size: Int)])
+        case pdf(PDFPages)
     }
 
     public let url: URL
@@ -86,8 +87,15 @@ public final class Comic: Sendable {
                 let s = try SequentialArchive(file: file)
                 backend = .sequential(s); access = "7-Zip, front to back"
                 names = s.entries.map { ($0.name, $0.size) }
+            } else if try PDFPages.isPDF(file) {
+                let p = try PDFPages(file: file)
+                backend = .pdf(p); access = "PDF"
+                key = try Self.fingerprint(file)
+                pages = (0..<p.count).map { Page(name: "Page \($0 + 1)", byteCount: 0, entry: $0) }
+                if pages.isEmpty { throw ComicError.noPages }
+                return
             } else {
-                throw ComicError.unsupported("it is not a ZIP, RAR or 7-Zip archive")
+                throw ComicError.unsupported("it is not a ZIP, RAR or 7-Zip archive, or a PDF")
             }
             key = try Self.fingerprint(file)
         }
@@ -98,7 +106,13 @@ public final class Comic: Sendable {
         if pages.isEmpty { throw ComicError.noPages }
     }
 
-    /// The page's original image file, unpacked in memory only.
+    /// What to draw the page from.
+    public func source(ofPage index: Int) throws -> PageSource {
+        if case .pdf(let p) = backend { return .pdf(p, pages[index].entry) }
+        return .picture(try data(forPage: index))
+    }
+
+    /// The page's original image file, unpacked in memory only. A PDF has none; use `source`.
     public func data(forPage index: Int) throws -> Data {
         let n = pages[index].entry
         switch backend {
@@ -106,12 +120,14 @@ public final class Comic: Sendable {
         case .rar(let file, let index): return try index.read(index.entries[n], from: file)
         case .sequential(let s): return try s.read(s.entries[n])
         case .folder(let files): return try Data(contentsOf: files[n].url, options: .mappedIfSafe)
+        case .pdf: throw ComicError.unsupported("a PDF page is not an image file")
         }
     }
 
     /// The size of every page's picture, nil for any that cannot be read. Reads only the start of each file where the
     /// archive allows it. Archives that must be read front to back take as long as unpacking them whole.
     public func pageSizes() -> [CGSize?] {
+        if case .pdf(let p) = backend { return p.sizes() }
         final class Out: @unchecked Sendable { let lock = NSLock(); var sizes: [CGSize?]; init(_ n: Int) { sizes = .init(repeating: nil, count: n) } }
         let out = Out(pages.count)
         @Sendable func measure(_ i: Int) {
@@ -130,12 +146,13 @@ public final class Comic: Sendable {
         switch backend {
         case .zip(let file, let entries): return try ZipIndex.start(of: entries[n], count: count, from: file)
         case .rar(let file, let index): return try index.start(of: index.entries[n], count: count, from: file)
-        case .sequential, .folder: return nil
+        case .sequential, .folder, .pdf: return nil
         }
     }
 
     /// Strict check used by comictool and tests: right length and, where the archive records one, right checksum.
     public func verify(page index: Int) throws {
+        if case .pdf(let p) = backend { if p.size(pages[index].entry) == nil { throw ComicError.damaged("the page cannot be read") }; return }
         let data = try data(forPage: index), n = pages[index].entry
         guard data.count == pages[index].byteCount else { throw ComicError.damaged("got \(data.count) of \(pages[index].byteCount) bytes") }
         let crc: UInt32? = switch backend {

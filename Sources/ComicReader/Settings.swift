@@ -14,10 +14,10 @@ enum Prefs {
     static let recents = isTestRun ? "recentComicsTest" : "recentComics"
     static let swipeAnimation = "swipeAnimation", swipeSensitivity = "swipeSensitivity", scrollSpeed = "scrollSpeed",
                panelAnimation = "panelAnimation", panelDim = "panelDim", panelWholeFirst = "panelWholeFirst", closeUp = "closeUpWithoutPanels",
-               fit = "newComicFit", pages = "newComicPages", panels = "newComicPanels", background = "background", selectText = "selectText"
+               fit = "newComicFit", pages = "newComicPages", panels = "newComicPanels", direction = "newComicDirection", background = "background", selectText = "selectText"
     static let defaults: [String: any Sendable] = [
         swipeAnimation: true, swipeSensitivity: 1.0, scrollSpeed: 1.0, panelAnimation: true, panelDim: 0.6, panelWholeFirst: false, closeUp: true,
-        fit: FitMode.page.rawValue, pages: NewComic.asLast.rawValue, panels: NewComic.asLast.rawValue, background: "141414", selectText: true,
+        fit: FitMode.page.rawValue, pages: NewComic.asLast.rawValue, panels: NewComic.asLast.rawValue, direction: NewComic.off.rawValue, background: "141414", selectText: true,
     ]
     static func register() { UserDefaults.standard.register(defaults: defaults) }
     static func reset() { defaults.keys.forEach(UserDefaults.standard.removeObject) }
@@ -26,6 +26,7 @@ enum Prefs {
     static var newFit: FitMode { FitMode(rawValue: string(fit)) ?? .page }
     static var newPages: NewComic { NewComic(rawValue: string(pages)) ?? .asLast }
     static var newPanels: NewComic { NewComic(rawValue: string(panels)) ?? .asLast }
+    static var newDirection: NewComic { NewComic(rawValue: string(direction)) ?? .off }
     static var backgroundColour: NSColor { colour(string(background)) }
 
     /// Colours are kept as six hex digits, so the setting stays readable.
@@ -52,6 +53,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.fit) private var fit = FitMode.page
     @AppStorage(Prefs.pages) private var pages = NewComic.asLast
     @AppStorage(Prefs.panels) private var panels = NewComic.asLast
+    @AppStorage(Prefs.direction) private var direction = NewComic.off
     @AppStorage(Prefs.background) private var background = "141414"
     @AppStorage(Prefs.selectText) private var selectText = true
     @AppStorage(Prefs.swipeAnimation) private var animate = true
@@ -73,6 +75,7 @@ struct SettingsView: View {
                 Picker("Fit", selection: $fit) { ForEach(FitMode.allCases, id: \.self) { Text($0.title).tag($0) } }
                 choices("Pages", $pages, off: "One at a time", on: "Two side by side")
                 choices("Panel mode", $panels, off: "Off", on: "On")
+                choices("Reading direction", $direction, off: "Left to right", on: "Right to left")
             } header: { Text("Comics you have not read before") } footer: { Text("Every other comic opens the way you left it.").foregroundStyle(.secondary) }
             Section("Page") {
                 ColorPicker("Background", selection: Binding(get: { Color(nsColor: Prefs.colour(background)) }, set: { background = Prefs.hex(NSColor($0)) }), supportsOpacity: false)

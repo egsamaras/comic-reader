@@ -68,6 +68,7 @@ struct ReaderCommands: Commands {
             Divider()
             Toggle("Two Pages", isOn: Binding(get: { model.double }, set: { _ in model.toggleDouble() })).keyboardShortcut("d").disabled(model.comic == nil || model.edit != nil)
             Button("Shift Pairs by One Page") { model.shiftPairs() }.disabled(!model.double || model.pairs == nil || model.edit != nil)
+            Toggle("Read Right to Left", isOn: Binding(get: { model.rightToLeft }, set: { _ in model.toggleDirection() })).disabled(model.comic == nil || model.edit != nil)
             Divider()
             Button("Rotate Left") { model.rotate(-1) }.keyboardShortcut("l").disabled(model.comic == nil || model.edit != nil)
             Button("Rotate Right") { model.rotate(1) }.keyboardShortcut("r").disabled(model.comic == nil || model.edit != nil)

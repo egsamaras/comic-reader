@@ -21,12 +21,14 @@ public struct ComicRecord: Codable, Equatable, Sendable {
     public var shifted: [String]?
     /// How every page is turned on screen; missing when they are upright.
     public var rotation: Rotation?
+    /// Missing when the comic is read left to right.
+    public var rightToLeft: Bool?
     /// True once the last page has been on screen, which in double-page mode is not always the page being read.
     public var finished: Bool?
 
     public init(lastKnownName: String, page: Int, pageName: String, pageCount: Int, fitMode: FitMode, zoom: Double, lastRead: Date = .now,
-                panelMode: Bool? = nil, panel: Int? = nil, double: Bool? = nil, shifted: [String]? = nil, rotation: Rotation? = nil, finished: Bool? = nil) {
-        self.double = double; self.shifted = shifted; self.rotation = rotation; self.finished = finished
+                panelMode: Bool? = nil, panel: Int? = nil, double: Bool? = nil, shifted: [String]? = nil, rotation: Rotation? = nil, rightToLeft: Bool? = nil, finished: Bool? = nil) {
+        self.double = double; self.shifted = shifted; self.rotation = rotation; self.rightToLeft = rightToLeft; self.finished = finished
         self.panelMode = panelMode; self.panel = panel
         self.lastKnownName = lastKnownName; self.page = page; self.pageName = pageName; self.pageCount = pageCount
         self.fitMode = fitMode; self.zoom = zoom; self.lastRead = lastRead

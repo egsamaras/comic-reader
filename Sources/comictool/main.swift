@@ -62,7 +62,7 @@ func sizes(_ paths: [String], check: Bool) throws {
         if check {
             let tally = Tally()
             DispatchQueue.concurrentPerform(iterations: c.pages.count) { i in autoreleasepool {
-                if (try? c.data(forPage: i)).flatMap(ImageDecoder.size) != s[i] { tally.lock.withLock { tally.failures.append("\(i)") } }
+                if (try? c.source(ofPage: i))?.size != s[i] { tally.lock.withLock { tally.failures.append("\(i)") } }
             } }
             line += "different \(tally.failures.count)\t"
         }
@@ -82,6 +82,7 @@ func fixtures(into path: String) throws {
     try write("Test 05 really a zip.cbr", Fixtures.zip(awkward))
     try write("Test 10 500 pages.cbz", Fixtures.zip(Fixtures.parallelPages(500) { .init("p\($0).jpg", Fixtures.page($0, width: 1000, height: 1500)) }, deflate: false))
     try write("Test 11 large 300 MB.cbz", Fixtures.zip(Fixtures.parallelPages(18) { .init("p\($0).jpg", Fixtures.page($0, width: $0 % 9 == 0 ? 7950 : 3975, height: 6113, noisy: true)) }, deflate: false))
+    try write("Test 12 large scans.pdf", Fixtures.pdf(Fixtures.parallelPages(60) { .init("", Fixtures.page($0, width: 2000, height: 3075, noisy: true)) }.map(\.data), points: Array(repeating: CGSize(width: 480, height: 738), count: 60)))
     try Data("not a comic".utf8).write(to: dir.appendingPathComponent("Test 06 decoy.pdf"))
     try Fixtures.folder(awkward, at: dir.appendingPathComponent("Test folder"))
 }

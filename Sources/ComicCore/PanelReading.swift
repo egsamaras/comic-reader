@@ -34,6 +34,8 @@ public struct PanelCache: Codable, Equatable, Sendable {
 public struct PanelCorrections: Codable, Equatable, Sendable {
     public var lastKnownName: String
     public var pages: [String: [CGRect]] = [:]
+    /// The pages corrected while the comic was being read right to left. Missing in older files.
+    public var rightToLeft: Set<String>?
     public init(lastKnownName: String) { self.lastKnownName = lastKnownName }
 }
 
@@ -72,6 +74,10 @@ public final class PanelFinder: @unchecked Sendable {
     private var failed: [Int: String] = [:]
     private var wanted: [Int] = []
     private var busy = false, stopped = false
+    private var backwards = false
+
+    /// Which way the comic is read. Only the order of the panels depends on it, so nothing has to be found again.
+    public var rightToLeft: Bool { get { lock.withLock { backwards } } set { lock.withLock { backwards = newValue } } }
 
     /// Reads the comic's two small files, so make this off the main thread.
     public init(comic: Comic, loader: PageLoader?, stores: PanelStores, detect: @escaping Detect, onReady: @escaping @Sendable (Int) -> Void) {
@@ -94,7 +100,7 @@ public final class PanelFinder: @unchecked Sendable {
 
     /// The steps for a page, or nil while they are not known yet. Corrections always win.
     public func steps(_ n: Int) -> [CGRect]? {
-        lock.withLock { corrections.pages[comic.pages[n].id] ?? cache.pages[comic.pages[n].id]?.steps ?? (failed[n] != nil ? [] : nil) }
+        lock.withLock { corrected(n) ?? found(n)?.steps ?? (failed[n] != nil ? [] : nil) }
     }
     /// The halves to read a page in when it has no panels. Nil for the cover, for a page best seen whole, or that the reader chose to see whole.
     public func closeUps(_ n: Int) -> (parts: [CGRect], shape: CGSize)? {
@@ -104,26 +110,48 @@ public final class PanelFinder: @unchecked Sendable {
         }
     }
     public func detected(_ n: Int) -> PanelResult? {
-        lock.withLock { cache.pages[comic.pages[n].id] ?? failed[n].map { PanelResult(panels: [], confident: false, note: $0) } }
+        lock.withLock { found(n) ?? failed[n].map { PanelResult(panels: [], confident: false, note: $0) } }
     }
-    public func correction(_ n: Int) -> [CGRect]? { lock.withLock { corrections.pages[comic.pages[n].id] } }
+    public func correction(_ n: Int) -> [CGRect]? { lock.withLock { corrected(n) } }
+
+    /// The cache holds panels in left-to-right order.
+    private func found(_ n: Int) -> PanelResult? {
+        var r = cache.pages[comic.pages[n].id]
+        if backwards, let p = r?.panels { r!.panels = PanelOrder.sort(p, rightToLeft: true) }
+        return r
+    }
+    /// An order the reader chose is kept. One that only followed the reading direction still does when that is changed.
+    private func corrected(_ n: Int) -> [CGRect]? {
+        let id = comic.pages[n].id
+        guard let p = corrections.pages[id] else { return nil }
+        let then = corrections.rightToLeft?.contains(id) == true
+        return then != backwards && p == PanelOrder.sort(p, rightToLeft: then) ? PanelOrder.sort(p, rightToLeft: backwards) : p
+    }
 
     /// Saves a correction, or with nil goes back to what was detected.
     public func correct(_ n: Int, _ panels: [CGRect]?) {
-        let all = lock.withLock { corrections.pages[comic.pages[n].id] = panels; corrections.lastKnownName = comic.url.lastPathComponent; return corrections }
+        let all = lock.withLock {
+            let id = comic.pages[n].id
+            corrections.pages[id] = panels
+            var turned = corrections.rightToLeft ?? []
+            if panels != nil, backwards { turned.insert(id) } else { turned.remove(id) }
+            corrections.rightToLeft = turned.isEmpty ? nil : turned
+            corrections.lastKnownName = comic.url.lastPathComponent
+            return corrections
+        }
         stores.corrected.save(all, for: comic.key)
         if panels == nil { pump() }
     }
 
     /// Looks for the next page to work on. Also called when a page has been read, whose file can then be shared.
     public func pump() {
-        let next: (Int, Data?)? = lock.withLock {
+        let next: (Int, PageSource?)? = lock.withLock {
             guard !stopped, !busy else { return nil }
             for n in wanted where cache.pages[comic.pages[n].id] == nil && failed[n] == nil {
-                let packed = loader?.packedData(n)
-                if packed?.data == nil, packed?.busy == true { continue }   // the page is being read for display; use that copy once it is here
+                let packed = loader?.packedSource(n)
+                if packed?.source == nil, packed?.busy == true { continue }   // the page is being read for display; use that copy once it is here
                 busy = true
-                return (n, packed?.data)
+                return (n, packed?.source)
             }
             return nil
         }
@@ -132,10 +160,10 @@ public final class PanelFinder: @unchecked Sendable {
         queue.async(qos: isCurrent ? .userInitiated : .utility, flags: .enforceQoS) { [weak self] in self?.look(at: n, packed) }
     }
 
-    private func look(at n: Int, _ packed: Data?) {
+    private func look(at n: Int, _ packed: PageSource?) {
         let result = Result {
             try autoreleasepool {
-                guard let page = ImageDecoder.decode(try packed ?? comic.data(forPage: n), scale: { Self.longest / max($0.width, $0.height) }) else { throw ComicError.damaged("not a picture") }
+                guard let page = try (packed ?? comic.source(ofPage: n)).decode(scale: { Self.longest / max($0.width, $0.height) }) else { throw ComicError.damaged("not a picture") }
                 return try detect(page.image)
             }
         }

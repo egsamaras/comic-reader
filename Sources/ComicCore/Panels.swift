@@ -31,6 +31,14 @@ extension CGRect {
 /// Splits the page along any clear horizontal line first, then any clear vertical line, and repeats inside each part.
 /// So a tall panel beside a stack is read before the stack, and staggered rows stay together.
 public enum PanelOrder {
+    /// Right to left is the same order on the page seen in a mirror.
+    public static func sort(_ panels: [CGRect], rightToLeft: Bool) -> [CGRect] {
+        guard rightToLeft else { return sort(panels) }
+        let mirrored = panels.map { CGRect(x: 1 - $0.maxX, y: $0.minY, width: $0.width, height: $0.height) }
+        var left = Array(panels.indices)   // hands back the rectangles given, not ones mirrored twice and off by a hair
+        return sort(mirrored).map { m in panels[left.remove(at: left.firstIndex { mirrored[$0] == m }!)] }
+    }
+
     public static func sort(_ panels: [CGRect]) -> [CGRect] {
         // An inset is read straight after the panel it sits in, unless it opens that panel from the top-left corner.
         // Insets in one row or stack with that opening one are read with it, so the big picture never interrupts them.

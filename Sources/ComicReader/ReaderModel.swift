@@ -35,6 +35,8 @@ final class ReaderModel {
     @ObservationIgnored private var measuring = false
     /// How every page is turned on screen. Stays until it is changed.
     private(set) var rotation = Rotation.none
+    /// Read from right to left, like manga: panels, pairs, arrow keys and swipes all follow.
+    private(set) var rightToLeft = false
 
     // Panel mode and editing; the logic is in ReaderModel+Panels.swift.
     var panelMode = false
@@ -127,6 +129,9 @@ final class ReaderModel {
         double = record?.double ?? Prefs.newPages.choose(double)
         shifted = Set(record?.shifted ?? [])
         if let record { rotation = record.rotation ?? .none }   // a comic not read before stays turned the way the last one was
+        // So does the reading direction for the next comic in a folder, which is most likely the next volume.
+        rightToLeft = record.map { $0.rightToLeft ?? false } ?? (landing == .resume ? Prefs.newDirection.choose(rightToLeft) : rightToLeft)
+        finder.rightToLeft = rightToLeft
         measuring = false
         pairs = sizes.map { pair($0, of: c) }
         zoom = record?.zoom ?? 1
@@ -173,8 +178,8 @@ final class ReaderModel {
         let p = NSOpenPanel()
         p.canChooseDirectories = true
         p.allowsMultipleSelection = false
-        p.allowedContentTypes = Neighbours.comicExtensions.compactMap { UTType(filenameExtension: $0) } + [.zip, .folder]
-        p.message = "Choose a comic, or a folder of images"
+        p.allowedContentTypes = Neighbours.comicExtensions.compactMap { UTType(filenameExtension: $0) } + [.zip, .pdf, .folder]
+        p.message = "Choose a comic, a PDF, or a folder of images"
         if p.runModal() == .OK, let url = p.url { open(url) }
     }
 
@@ -199,7 +204,7 @@ final class ReaderModel {
         }
         let target = step > 0 ? sheet.pages.last! + 1 : sheet.pages.first! - 1
         guard (0..<pageCount).contains(target) else { offerNeighbour(step); return }
-        // Going back in panel mode starts from the end of the pair; otherwise a pair is known by its left-hand page.
+        // Going back in panel mode starts from the end of the pair; otherwise a pair is known by its first page.
         let first = double && edit == nil && !panelMode ? pairs?.sheet(with: target).pages.first : nil
         go(to: first ?? target, animated: animated, landAtBottom: landAtBottom, arriving: step < 0 ? .last : .first)
     }
@@ -252,6 +257,16 @@ final class ReaderModel {
         sheetsChanged()
     }
 
+    func toggleDirection() {
+        guard let comic, edit == nil else { return }
+        let reading = step.index.flatMap { steps?[$0] }
+        rightToLeft.toggle()
+        finder?.rightToLeft = rightToLeft
+        pairs = pairs.map { pair($0.sizes, of: comic) }
+        if let reading, let i = readingSteps(page).steps?.firstIndex(of: reading) { step = .panel(i) }   // the same panel, whatever its number is now
+        sheetsChanged()
+    }
+
     /// The page being read stays; only what is beside it changes.
     private func sheetsChanged() {
         if panelMode { arrive(steps == nil ? arrival : step.index.map { .at($0) } ?? .first) }
@@ -261,7 +276,7 @@ final class ReaderModel {
     }
 
     private func pair(_ sizes: [CGSize?], of c: Comic) -> PagePairs {
-        PagePairs(sizes: sizes, shifted: Set(c.pages.indices.filter { shifted.contains(c.pages[$0].id) }), rotation: rotation)
+        PagePairs(sizes: sizes, shifted: Set(c.pages.indices.filter { shifted.contains(c.pages[$0].id) }), rotation: rotation, rightToLeft: rightToLeft)
     }
 
     /// Finds out which pages are wide, the first time a comic is read in pairs.
@@ -325,7 +340,7 @@ final class ReaderModel {
         store.save(ComicRecord(lastKnownName: comic.url.lastPathComponent, page: page, pageName: comic.pages[page].name, pageCount: pageCount,
                                fitMode: fitMode, zoom: zoom,
                                panelMode: panelMode, panel: panelMode ? step.index : nil,
-                               double: double, shifted: shifted.isEmpty ? nil : shifted.sorted(), rotation: rotation == .none ? nil : rotation,
+                               double: double, shifted: shifted.isEmpty ? nil : shifted.sorted(), rotation: rotation == .none ? nil : rotation, rightToLeft: rightToLeft ? true : nil,
                                finished: (panelMode ? page : sheet.pages.last!) == pageCount - 1), for: comic.key)
     }
     func saveNow() { store.flush(); panelStores.flush() }

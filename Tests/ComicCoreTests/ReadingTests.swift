@@ -82,10 +82,10 @@ import ComicFixtures
         _ = s.feed(.began, dx: 0, dy: 0)
         for _ in 0..<50 { if let t = s.feed(.changed, dx: -20, dy: 1) { turns.append(t) } }
         _ = s.feed(.ended, dx: 0, dy: 0)
-        #expect(turns == [.next])
+        #expect(turns == [.fromRight])
         _ = s.feed(.began, dx: 5, dy: 0)
         let back = s.feed(.changed, dx: 70, dy: 0)
-        #expect(back == .previous)
+        #expect(back == .fromLeft)
     }
     @Test func verticalAndTinyMovesDoNothing() {
         var s = SwipeTracker(threshold: 60)

@@ -50,8 +50,8 @@ public enum ComicError: Error, Equatable, LocalizedError {
         case .noPermission: "macOS did not allow access to this file. Check Privacy & Security > Files and Folders in System Settings."
         case .unreadable(let why): "The file could not be read: \(why)."
         case .unsupported(let what): "This file is not supported: \(what)."
-        case .encrypted: "This archive is password-protected."
-        case .damaged(let why): "The archive is damaged: \(why)."
+        case .encrypted: "This file is password-protected."
+        case .damaged(let why): "The file is damaged: \(why)."
         case .noPages: "There are no images in here."
         }
     }

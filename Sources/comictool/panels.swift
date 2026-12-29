@@ -30,7 +30,7 @@ func pullPages(_ list: String, into dir: String) throws {
     var pages: [LabelledPage] = []
     for (n, i) in items.enumerated() {
         let comic = try Comic(url: URL.downloadsDirectory.appendingPathComponent(i.file))
-        let d = ImageDecoder.decode(try comic.data(forPage: i.page - 1)) { min(1, 1600 / max($0.width, $0.height)) }!
+        let d = try comic.source(ofPage: i.page - 1).decode { min(1, 1600 / max($0.width, $0.height)) }!
         let name = String(format: "%02d.jpg", n + 1)
         try savePNG(d.image, "\(dir)/\(name)")
         pages.append(LabelledPage(file: name, kind: "real", panels: nil))
@@ -159,7 +159,7 @@ func scan(_ dir: String, every: Int, from: Int, comics: [String], models: String
         let comic = try Comic(url: URL(fileURLWithPath: path)), pages = Array(stride(from: from, to: comic.pages.count, by: every))
         let name = String(comic.key.prefix(6))
         DispatchQueue.concurrentPerform(iterations: pages.count) { i in autoreleasepool {
-            guard let data = try? comic.data(forPage: pages[i]), let image = ImageDecoder.decode(data, scale: { min(1, 1600 / max($0.width, $0.height)) })?.image, let b = try? model.boxes(image) else { return }
+            guard let image = (try? comic.source(ofPage: pages[i]))?.decode(scale: { min(1, 1600 / max($0.width, $0.height)) })?.image, let b = try? model.boxes(image) else { return }
             let text = b.text.filter { $0.score > 0.5 }.map(\.rect), whole = PanelCleanup.clean(b.panels, text: text, threshold: 0.5, image: image).steps.isEmpty
             let file = "\(name)-\(String(format: "%03d", pages[i] + 1)).jpg"
             if whole { try? savePNG(image, "\(dir)/\(file)") }
@@ -191,7 +191,7 @@ func tryGaps(_ dirs: [String], into out: String) throws {
 func comicPanels(_ path: String, models: String) throws {
     let comic = try Comic(url: URL(fileURLWithPath: path)), model = try ModelDetector(package: URL(fileURLWithPath: "\(models)/rfdetr/manga-panel-rfdetr-med-576-fp16.mlmodelc"))
     for n in comic.pages.indices { try autoreleasepool {
-        guard let image = ImageDecoder.decode(try comic.data(forPage: n), scale: { 1600 / max($0.width, $0.height) })?.image else { return }
+        guard let image = try comic.source(ofPage: n).decode(scale: { 1600 / max($0.width, $0.height) })?.image else { return }
         let r = try model.detect(image)
         print("page \(n + 1): \(r.steps.count) steps, \(r.panels.count) panels, \(r.note)")
         if r.steps.isEmpty { for b in try model.boxes(image).panels.sorted(by: { $0.score > $1.score }) {

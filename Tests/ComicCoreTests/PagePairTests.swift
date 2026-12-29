@@ -44,7 +44,7 @@ import ComicFixtures
         }
     }
     @Test func unevenPagesShareOneHeight() {
-        let s = Sheet(left: 4, CGSize(width: 1000, height: 1500), right: 5, CGSize(width: 1000, height: 1000))
+        let s = Sheet(first: 4, CGSize(width: 1000, height: 1500), second: 5, CGSize(width: 1000, height: 1000))
         #expect(s.canvas == CGSize(width: 2500, height: 1500))
         #expect(abs(s.parts[0].width - 0.4) < 1e-9 && abs(s.parts[1].maxX - 1) < 1e-9)
         let r = s.place(CGRect(x: 0.5, y: 0.2, width: 0.5, height: 0.1), on: 5)

@@ -58,6 +58,25 @@ public enum Fixtures {
 
     private static func crc(_ d: Data) -> UInt32 { d.withUnsafeBytes { carchive_crc32($0.baseAddress, $0.count) } }
 
+    // MARK: PDF
+
+    /// One picture filling each page. `points` is the size of the page on paper, which says nothing about its pixels.
+    public static func pdf(_ pictures: [Data], points: [CGSize], password: String? = nil, crop: CGRect? = nil) -> Data {
+        let out = NSMutableData()
+        var box = CGRect(origin: .zero, size: points[0])
+        let options = password.map { [kCGPDFContextUserPassword: $0, kCGPDFContextOwnerPassword: "owner"] as CFDictionary }
+        let c = CGContext(consumer: CGDataConsumer(data: out)!, mediaBox: &box, options)!
+        for (p, size) in Swift.zip(pictures, points) {
+            var media = CGRect(origin: .zero, size: size), info: [CFString: Any] = [kCGPDFContextMediaBox: Data(bytes: &media, count: MemoryLayout<CGRect>.size)]
+            if var crop { info[kCGPDFContextCropBox] = Data(bytes: &crop, count: MemoryLayout<CGRect>.size) }
+            c.beginPDFPage(info as CFDictionary)
+            c.draw(CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(p as CFData, nil)!, 0, nil)!, in: media)
+            c.endPDFPage()
+        }
+        c.closePDF()
+        return out as Data
+    }
+
     // MARK: Archives
 
     public static func zip(_ files: [File], deflate: Bool = true) -> Data {
