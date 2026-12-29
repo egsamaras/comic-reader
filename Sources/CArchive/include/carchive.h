@@ -1,5 +1,5 @@
-// Hand-written declarations for the parts of macOS's libarchive this app uses.
-// Signatures follow libarchive 3.x's public archive.h / archive_entry.h.
+// The parts of libarchive this app uses, declared here so that Swift sees nothing else of it.
+// Signatures are those of archive.h and archive_entry.h in ../libarchive.
 #ifndef CARCHIVE_H
 #define CARCHIVE_H
 #include <stddef.h>

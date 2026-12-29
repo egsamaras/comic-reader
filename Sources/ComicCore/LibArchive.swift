@@ -1,7 +1,7 @@
 import Foundation
 import CArchive
 
-/// Thin wrapper over the libarchive built into macOS.
+/// Thin wrapper over libarchive.
 enum LibArchive {
     /// libarchive needs a UTF-8 locale to report non-English file names.
     private static let locale: Void = { _ = setlocale(LC_CTYPE, "UTF-8") }()

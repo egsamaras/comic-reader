@@ -123,8 +123,8 @@ final class Temp {
         #expect(NaturalOrder.compare("a.jpg", "a.jpg") == .orderedSame)
     }
     @Test func pageFilter() {
-        for good in ["a.jpg", "x/B.JPEG", "a.webp", "a.avif", "a.heic", "a.jxl", "a.png", "a.gif"] { #expect(PageFilter.isPage(good), "\(good)") }
-        for bad in ["a.txt", "ComicInfo.xml", "__MACOSX/a.jpg", "x/._a.jpg", ".x/a.jpg", "a.pdf", "a.svg", "jpg", "Thumbs.db"] { #expect(!PageFilter.isPage(bad), "\(bad)") }
+        for good in ["a.jpg", "x/B.JPEG", "a.webp", "a.avif", "a.heic", "a.jxl", "a.png", "a.gif", "./a.jpg", "./x/./a.jpg"] { #expect(PageFilter.isPage(good), "\(good)") }
+        for bad in ["a.txt", "ComicInfo.xml", "__MACOSX/a.jpg", "x/._a.jpg", ".x/a.jpg", "a.pdf", "a.svg", "jpg", "Thumbs.db", "./.a.jpg", "./__MACOSX/a.jpg", "../a.jpg"] { #expect(!PageFilter.isPage(bad), "\(bad)") }
     }
     @Test func nextComicIgnoresOtherFiles() throws {
         let t = Temp()
@@ -172,6 +172,25 @@ final class Temp {
     }
 }
 
+@Suite struct AllowedFolderTests {
+    @Test func coversTheFolderAndWhatIsInItButNotItsNeighbours() {
+        let t = Temp(), comics = t.url.appendingPathComponent("Comics"), beside = t.url.appendingPathComponent("Comics 2")
+        for u in [comics.appendingPathComponent("Series"), beside] { try! FileManager.default.createDirectory(at: u, withIntermediateDirectories: true) }
+        var f = AllowedFolders()
+        #expect(f.scope(for: comics) == nil)
+        f.add(comics); f.add(comics)
+        #expect(f.items.count == 1)
+        #expect(f.scope(for: comics)?.url.lastPathComponent == "Comics")
+        #expect(f.scope(for: comics.appendingPathComponent("Series"))?.url.lastPathComponent == "Comics")
+        #expect(f.scope(for: beside) == nil)
+        #expect(f.scope(for: t.url) == nil)
+        let d = UserDefaults(suiteName: "comicreader-tests-\(UUID().uuidString)")!
+        f.save(d, "f")
+        #expect(AllowedFolders.load(d, "f") == f)
+        #expect(AllowedFolders.load(d, "nothing") == AllowedFolders())
+    }
+}
+
 @Suite struct RecentTests {
     @Test func newestFirstWithoutRepeatsAndFollowsRenames() throws {
         let t = Temp(), a = t.write("a.cbz", Data("a".utf8)), b = t.write("b.cbz", Data("b".utf8))
@@ -180,9 +199,9 @@ final class Temp {
         #expect(r.items.map(\.name) == ["a.cbz", "b.cbz"])
         let moved = t.url.appendingPathComponent("moved.cbz")
         try FileManager.default.moveItem(at: a, to: moved)
-        #expect(RecentList.locate(r.items[0])?.lastPathComponent == "moved.cbz")
+        #expect(RecentList.locate(r.items[0])?.url.lastPathComponent == "moved.cbz")
         try FileManager.default.removeItem(at: b)
-        #expect(RecentList.locate(r.items[1]) == nil)
+        #expect(RecentList.locate(r.items[1])?.url == nil)
         let d = UserDefaults(suiteName: "comicreader-tests-\(UUID().uuidString)")!
         r.save(d, "r")
         #expect(RecentList.load(d, "r") == r)

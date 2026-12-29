@@ -82,6 +82,9 @@ final class ReaderModel {
     @ObservationIgnored var toldAboutDetector = false
     @ObservationIgnored var zoom: CGFloat = 1
     @ObservationIgnored private var opening = 0
+    /// Permission to read the open comic, and to look in folders (App Store version only).
+    @ObservationIgnored private var scope: FileScope?
+    @ObservationIgnored private var folderScopes: [FileScope] = []
     @ObservationIgnored private var fade: Task<Void, Never>?
 
     init(store: ProgressStore = ProgressStore(), panelStores: PanelStores? = nil, detect: @escaping PanelFinder.Detect = { try PanelDetector.shared.detect($0) }) {
@@ -97,7 +100,8 @@ final class ReaderModel {
 
     enum Landing { case resume, continueForwards, lastPage }
 
-    func open(_ url: URL, landing: Landing = .resume) {
+    func open(_ scope: FileScope) { open(scope.url, scope: scope) }
+    func open(_ url: URL, landing: Landing = .resume, scope: FileScope? = nil) {
         saveNow()
         opening += 1
         let ticket = opening, store = store, panelStores = panelStores, detect = detect
@@ -115,7 +119,9 @@ final class ReaderModel {
                 guard ticket == self.opening else { return }
                 self.isOpening = false
                 switch result {
-                case .success(let c): self.show(c, record, landing, sizes, tools!.0, tools!.1)
+                case .success(let c):
+                    self.scope = scope
+                    self.show(c, record, landing, sizes, tools!.0, tools!.1)
                 case .failure(let e): self.message = "\(url.lastPathComponent)\n\(e.localizedDescription)"
                 }
             }
@@ -164,11 +170,11 @@ final class ReaderModel {
     }
 
     func reopenLast() {
-        if let url = recents.items.first.flatMap(RecentList.locate) { open(url) }
+        if let found = recents.items.first.flatMap(RecentList.locate) { open(found) }
     }
 
     func openRecent(_ item: RecentList.Item) {
-        if let url = RecentList.locate(item) { return open(url) }
+        if let found = RecentList.locate(item) { return open(found) }
         recents.remove(item)
         recents.save(.standard, Prefs.recents)
         message = "\(item.name)\nThis comic is no longer there."
@@ -304,16 +310,32 @@ final class ReaderModel {
     func offerNeighbour(_ step: Int) {
         guard let comic else { return }
         offer = Offer(step: step, status: .searching)
-        let url = comic.url
+        let url = comic.url, folder = url.deletingLastPathComponent()
+        if FileScope.isSandboxed, !folderScopes.contains(where: { $0.url.path == folder.path }), let s = AllowedFolders.load(.standard, Prefs.folders).scope(for: folder) { folderScopes.append(s) }
         // Off the main thread: the first look in Downloads waits for the macOS permission prompt.
         Task.detached {
             let status: Offer.Status
             do { status = try Neighbours.find(step, from: url).map { .found($0) } ?? .none }
-            catch { status = .blocked(url.deletingLastPathComponent().lastPathComponent) }
+            catch { status = .blocked(folder.lastPathComponent) }
             await MainActor.run {
                 if self.offer?.step == step, self.comic === comic { self.offer?.status = status }
             }
         }
+    }
+
+    /// Asks for the folder the comic is in, which is the only way a sandboxed app can see what is beside it. Asked once for each folder.
+    func allowFolder() {
+        guard let offer, let comic else { return }
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false
+        p.directoryURL = comic.url.deletingLastPathComponent()
+        p.message = "Allow \(Prefs.appName) to look in this folder for the next comic. It only looks at .cbz, .cbr and .cb7 files."
+        p.prompt = "Allow"
+        guard p.runModal() == .OK, let folder = p.url else { return }
+        var all = AllowedFolders.load(.standard, Prefs.folders)
+        all.add(folder)
+        all.save(.standard, Prefs.folders)
+        offerNeighbour(offer.step)
     }
 
     func acceptOffer() {

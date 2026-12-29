@@ -70,7 +70,7 @@ Whole real comics can be read through as a test. Use an optimised build, or dete
 | `ComicQuickLook` | Finder thumbnails and preview; one program packed as two extensions |
 | `comictool` | Developer tool: checks archives, measures pages, runs panel detection on one image |
 | `ComicFixtures` | Makes test comics |
-| `CArchive` | Declarations for the libarchive built into macOS, which has no public headers |
+| `CArchive`, `CLZMA` | The parts of libarchive and liblzma that read RAR, 7-Zip and ZIP, unchanged |
 
 **Opening a page.** `Comic` recognises an archive by its contents, not its name, and lists the pages in natural order. ZIP and RAR pages are read directly from their place in the file. 7-Zip and solid RAR have to be read front to back (`SequentialArchive`). PDF pages are drawn by macOS (`PDFPages`); a PDF page has no size in pixels, so it gets one from the sharpest picture on it, and at least 3,300 pixels of height. Nothing is unpacked to disk. `PageLoader` decodes the pages on screen and about two either side, at the size the screen needs, and drops the rest.
 
@@ -96,9 +96,16 @@ Whole real comics can be read through as a test. Use an optimised build, or dete
 
 Comic files are only ever read.
 
+## App Store version
+
+The same source also builds as Nerd Reader, for the Mac App Store. See [Store/README.md](Store/README.md).
+
 ## Third-party parts
 
-One: the panel detection model, [Manga Panel Detector](https://huggingface.co/forkger/manga-panel-rfdetr), a version of RF-DETR trained on manga pages. Apache-2.0; its licence and notice are inside the app. Everything else is part of macOS.
+- **Panel detection model:** [Manga Panel Detector](https://huggingface.co/forkger/manga-panel-rfdetr), a version of RF-DETR trained on manga pages. Apache-2.0.
+- **Reading RAR, 7-Zip and ZIP:** [libarchive](https://www.libarchive.org) 3.8.12, BSD licence, with the decoding half of liblzma from [XZ Utils](https://tukaani.org/xz/) 5.8.5, BSD Zero Clause licence. Only the files needed for reading, with nothing changed in them. macOS has its own copies, but does not offer them to other apps.
+
+Their licences are inside the app. Everything else is part of macOS.
 
 ## Known limitations
 

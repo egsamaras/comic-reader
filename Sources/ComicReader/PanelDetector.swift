@@ -5,7 +5,7 @@ import ComicCore
 /// The one panel model the app keeps loaded. Loads in the background the first time panels are needed.
 final class PanelDetector: @unchecked Sendable {
     static let shared = PanelDetector()
-    struct Missing: LocalizedError { var errorDescription: String? { "The panel detector is missing from the app. Build it again with scripts/build-app.sh." } }
+    struct Missing: LocalizedError { var errorDescription: String? { "The panel detector is missing from the app. Install the app again." } }
 
     private let lock = NSLock()
     private var loaded: Result<ModelDetector, Error>?

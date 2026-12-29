@@ -11,6 +11,9 @@ enum NewComic: String, CaseIterable {
 enum Prefs {
     /// Launched with throwaway data (scripts/launch-test.sh), which must not show up among the real recent comics.
     static let isTestRun = ProcessInfo.processInfo.environment["COMICREADER_DATA"] != nil
+    /// "Comic Reader", or the name it has in the App Store.
+    static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Comic Reader"
+    static let folders = "allowedFolders"
     static let recents = isTestRun ? "recentComicsTest" : "recentComics"
     static let swipeAnimation = "swipeAnimation", swipeSensitivity = "swipeSensitivity", scrollSpeed = "scrollSpeed",
                panelAnimation = "panelAnimation", panelDim = "panelDim", panelWholeFirst = "panelWholeFirst", closeUp = "closeUpWithoutPanels",
@@ -41,6 +44,7 @@ enum Prefs {
 }
 
 /// Asks macOS to open comics with this app. macOS shows its own confirmation, so nothing changes without a yes.
+/// The App Store version explains how to do it in Finder instead: an app in the sandbox may not change what opens other files.
 enum DefaultApp {
     static var types: [UTType] { Neighbours.comicExtensions.sorted().compactMap { UTType(filenameExtension: $0) } }
     static var isSet: Bool {
@@ -94,8 +98,9 @@ struct SettingsView: View {
             }
             Section {
                 HStack {
-                    if isDefault { Text("Comic Reader opens your comics by default.").foregroundStyle(.secondary) }
-                    else { Button("Open Comics With Comic Reader…") { Task { await DefaultApp.set(); isDefault = DefaultApp.isSet } }.help("For .cbz, .cbr and .cb7 files. macOS will ask you to confirm.") }
+                    if isDefault { Text("\(Prefs.appName) opens your comics by default.").foregroundStyle(.secondary) }
+                    else if FileScope.isSandboxed { Text("To open comics here by default, select one in Finder, choose File › Get Info, pick \(Prefs.appName) under “Open with”, then “Change All…”.").font(.callout).foregroundStyle(.secondary) }
+                    else { Button("Open Comics With \(Prefs.appName)…") { Task { await DefaultApp.set(); isDefault = DefaultApp.isSet } }.help("For .cbz, .cbr and .cb7 files. macOS will ask you to confirm.") }
                     Spacer()
                     Button("Restore Defaults") { Prefs.reset() }
                 }

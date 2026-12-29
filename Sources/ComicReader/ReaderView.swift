@@ -11,7 +11,7 @@ struct ReaderView: View {
             // Below the page, not over it: the page refits to the space left.
             if model.comic != nil, model.stripVisible { PageStrip(model: model) }
         }
-        .navigationTitle(model.comic?.title ?? "Comic Reader")
+        .navigationTitle(model.comic?.title ?? Prefs.appName)
         .preferredColorScheme(.dark)
         .frame(minWidth: 520, minHeight: 400)
     }
@@ -253,8 +253,15 @@ private struct OfferCard: View {
             case .none:
                 Text(next ? "This is the last comic in the folder" : "This is the first comic in the folder")
                 Button("OK") { model.offer = nil }
+            case .blocked(let folder) where FileScope.isSandboxed:
+                Text("May \(Prefs.appName) look in “\(folder)”?").font(.headline)
+                Text("It needs your permission to find the \(next ? "next" : "previous") comic. You are asked once for each folder.").multilineTextAlignment(.center).foregroundStyle(.secondary)
+                HStack {
+                    Button("Not Now") { model.offer = nil }
+                    Button("Choose Folder…") { model.allowFolder() }.buttonStyle(.borderedProminent)
+                }
             case .blocked(let folder):
-                Text("macOS is not letting Comic Reader look in “\(folder)”").font(.headline)
+                Text("macOS is not letting \(Prefs.appName) look in “\(folder)”").font(.headline)
                 Text("Allow it in System Settings > Privacy & Security > Files and Folders, then try again.").multilineTextAlignment(.center).foregroundStyle(.secondary)
                 Button("OK") { model.offer = nil }
             }

@@ -4,9 +4,13 @@ import PackageDescription
 let package = Package(
     name: "ComicReader",
     platforms: [.macOS("27.0")],
+    products: [.library(name: "ComicCore", targets: ["ComicCore"])],
     targets: [
-        // Declarations for the libarchive that ships with macOS (the SDK has the library but no headers).
-        .target(name: "CArchive", linkerSettings: [.linkedLibrary("archive"), .linkedLibrary("z")]),
+        // libarchive 3.8.12 and the decoding half of liblzma 5.8.5: only the files needed to read RAR, 7-Zip and ZIP, unchanged.
+        .target(name: "CLZMA", exclude: ["COPYING.0BSD"],
+                cSettings: [.define("HAVE_CONFIG_H"), .unsafeFlags(["-w"])] + ["", "/shared", "/common", "/check", "/lz", "/rangecoder", "/lzma", "/delta", "/simple"].map { .headerSearchPath("liblzma" + $0) }),
+        .target(name: "CArchive", dependencies: ["CLZMA"], exclude: ["libarchive/COPYING"], cSettings: [.define("HAVE_CONFIG_H"), .unsafeFlags(["-w"]), .headerSearchPath("libarchive")],
+                linkerSettings: [.linkedLibrary("z"), .linkedLibrary("bz2"), .linkedLibrary("iconv")]),
         // All logic, no interface.
         .target(name: "ComicCore", dependencies: ["CArchive"]),
         // Generates test comics. Used by the tests and comictool, never by the app.

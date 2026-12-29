@@ -12,7 +12,8 @@ public enum PageFilter {
     private static let common: Set<String> = ["jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp", "avif", "heic", "heif", "jxl", "tif", "tiff", "bmp", "jp2"]
 
     public static func isPage(_ path: String) -> Bool {
-        let parts = path.split(separator: "/")
+        // Some packing tools start every name with "./", which only means "here".
+        let parts = path.split(separator: "/").filter { $0 != "." }
         guard let last = parts.last, !parts.contains(where: { $0.hasPrefix(".") || $0.caseInsensitiveCompare("__MACOSX") == .orderedSame }),
               let dot = last.lastIndex(of: ".") else { return false }
         let ext = last[last.index(after: dot)...].lowercased()

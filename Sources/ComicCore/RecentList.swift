@@ -14,7 +14,7 @@ public struct RecentList: Codable, Equatable, Sendable {
     public init() {}
 
     public mutating func add(_ url: URL) {
-        let bookmark = try? url.bookmarkData()
+        let bookmark = FileScope.bookmark(url)
         items.removeAll { $0.path == url.path || ($0.bookmark != nil && $0.bookmark == bookmark) }
         items.insert(Item(path: url.path, bookmark: bookmark), at: 0)
         items = Array(items.prefix(Self.limit))
@@ -22,13 +22,12 @@ public struct RecentList: Codable, Equatable, Sendable {
 
     public mutating func remove(_ item: Item) { items.removeAll { $0 == item } }
 
-    /// Where the comic is now, or nil if it is gone.
-    public static func locate(_ item: Item) -> URL? {
-        if FileManager.default.fileExists(atPath: item.path) { return URL(fileURLWithPath: item.path) }
-        var stale = false
-        guard let b = item.bookmark, let url = try? URL(resolvingBookmarkData: b, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &stale),
-              FileManager.default.fileExists(atPath: url.path), !url.pathComponents.contains(".Trash") else { return nil }
-        return url
+    /// Where the comic is now, with permission to read it, or nil if it is gone.
+    public static func locate(_ item: Item) -> FileScope? {
+        if !FileScope.isSandboxed, FileManager.default.fileExists(atPath: item.path) { return FileScope(URL(fileURLWithPath: item.path)) }
+        guard let b = item.bookmark, let scope = FileScope.resolve(b),
+              FileManager.default.fileExists(atPath: scope.url.path), !scope.url.pathComponents.contains(".Trash") else { return nil }
+        return scope
     }
 
     public static func load(_ defaults: UserDefaults, _ key: String) -> RecentList {

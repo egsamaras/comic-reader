@@ -10,13 +10,17 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$bin" "$app/Contents/MacOS/"
 cp Resources/Info.plist "$app/Contents/"
-# The panel detector (RF-DETR, Apache-2.0). Its licence and notice travel with it.
+# The panel detector (RF-DETR, Apache-2.0).
 model=manga-panel-rfdetr-med-576-fp16
 [[ -d Models/rfdetr/$model.mlmodelc ]] || xcrun coremlcompiler compile Models/rfdetr/$model.mlpackage Models/rfdetr
-mkdir -p "$app/Contents/Resources/Panel detector licence"
+# Every licence travels with the app, and Credits.rtf shows in its About window.
+licences="$app/Contents/Resources/Licences"
+mkdir -p "$licences/Panel detector"
+cp Store/Credits.rtf "$app/Contents/Resources/"
+cp Sources/CArchive/libarchive/COPYING Sources/CLZMA/COPYING.0BSD "$licences/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
 cp -R Models/rfdetr/$model.mlmodelc "$app/Contents/Resources/"
-cp Models/rfdetr/{LICENSE,NOTICE} "$app/Contents/Resources/Panel detector licence/"
+cp Models/rfdetr/{LICENSE,NOTICE} "$licences/Panel detector/"
 # Quick Look: the same program packed twice, once for thumbnails and once for the space-bar preview. macOS insists these are sandboxed.
 plugins=()
 for kind in Thumbnail Preview; do
@@ -26,7 +30,7 @@ for kind in Thumbnail Preview; do
   cp Resources/$kind-Info.plist "$x/Contents/Info.plist"
 done
 # Debugging information names folders on the Mac that built the app, which do not belong in a download.
-strip -S "$app/Contents/MacOS/ComicReader" $app/Contents/PlugIns/*/Contents/MacOS/ComicQuickLook
+xcrun strip -S "$app/Contents/MacOS/ComicReader" $app/Contents/PlugIns/*/Contents/MacOS/ComicQuickLook
 identity=$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')
 if [[ -n $identity ]]; then
   codesign --force --options runtime --entitlements Resources/QuickLook.entitlements --sign "$identity" $plugins

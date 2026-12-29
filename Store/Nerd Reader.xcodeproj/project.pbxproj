@@ -1,0 +1,646 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		B7B2AF1D8EFB7EED7E1BC863 = {
+			isa = PBXBuildFile;
+			productRef = C86BC8C774C7F7A603503FA1;
+		};
+		A769039A4E07233E966EC794 = {
+			isa = PBXBuildFile;
+			productRef = 7ECC071872907E6A17845FC4;
+		};
+		6FCFA2C4E1414E9E0269908C = {
+			isa = PBXBuildFile;
+			fileRef = 8F9C07B91CC661CBA57FCA5F;
+			settings = {
+				ATTRIBUTES = (
+					RemoveHeadersOnCopy,
+				);
+			};
+		};
+		E9D14EC05F7F861946B6F991 = {
+			isa = PBXBuildFile;
+			fileRef = FDD36441D6F82338DDAE0993;
+			settings = {
+				ATTRIBUTES = (
+					RemoveHeadersOnCopy,
+				);
+			};
+		};
+		029C0B2C0DB005817FF6DA91 = {
+			isa = PBXBuildFile;
+			fileRef = BAEC6461B0D69DDE1B861AEF;
+		};
+		B339115DD7751A6D2B3A5DB3 = {
+			isa = PBXBuildFile;
+			fileRef = 20F35E630DAF44DBFA4C3F68;
+		};
+		ED3DE1298EE98AF7B4E2E8BA = {
+			isa = PBXBuildFile;
+			fileRef = 908B453051B556E053731714;
+		};
+		B738EE041BE7122E6970CA01 = {
+			isa = PBXBuildFile;
+			fileRef = FE43C3F2E5E291657B4564D6;
+		};
+		223806FB2F0759B09705CADA = {
+			isa = PBXBuildFile;
+			fileRef = 6D1CE39EFD3175A5E71DCC86;
+		};
+		132E35758D74296876BDF053 = {
+			isa = PBXBuildFile;
+			fileRef = 48B96D6F53C90F8007574A23;
+		};
+		1D7819F7F64A34B164A3B7A5 = {
+			isa = PBXBuildFile;
+			fileRef = 4F1C857159F6DDC3A4022CEF;
+		};
+		195580F84BF89395FCB5FB46 = {
+			isa = PBXBuildFile;
+			fileRef = 786F53587825C3DC56319330;
+		};
+		35A9D30CF32651EBF552E3F1 = {
+			isa = PBXBuildFile;
+			productRef = 734205B83ABC16F3B8C87028;
+		};
+		0666E435F710B07C4E87E62E = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595;
+			proxyType = 1;
+			remoteGlobalIDString = B7C161BB87BB0308FB25E6F6;
+			remoteInfo = "Nerd Reader Thumbnail";
+		};
+		0D96DB38B83D934B30CC43F1 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595;
+			proxyType = 1;
+			remoteGlobalIDString = 31FDE7B05AC8952DACF4AF8A;
+			remoteInfo = "Nerd Reader Preview";
+		};
+		269605D45C104F12CBCDC8FB = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6FCFA2C4E1414E9E0269908C,
+				E9D14EC05F7F861946B6F991,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			name = "Embed Foundation Extensions";
+		};
+		BA066B54C0A283266046638C = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				223806FB2F0759B09705CADA,
+				132E35758D74296876BDF053,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			dstPath = "Licences/Panel detector";
+			dstSubfolderSpec = 7;
+			name = "Panel detector licence";
+		};
+		E8ACC63B1E238F3255C900EE = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1D7819F7F64A34B164A3B7A5,
+				195580F84BF89395FCB5FB46,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			dstPath = Licences;
+			dstSubfolderSpec = 7;
+			name = "Library licences";
+		};
+		D2A57DC1D883FD21FB995169 = {
+			isa = PBXFileReference;
+			sourceTree = BUILT_PRODUCTS_DIR;
+			explicitFileType = wrapper.application;
+			path = "Nerd Reader.app";
+		};
+		8F9C07B91CC661CBA57FCA5F = {
+			isa = PBXFileReference;
+			sourceTree = BUILT_PRODUCTS_DIR;
+			explicitFileType = "wrapper.app-extension";
+			path = "Nerd Reader Thumbnail.appex";
+		};
+		FDD36441D6F82338DDAE0993 = {
+			isa = PBXFileReference;
+			sourceTree = BUILT_PRODUCTS_DIR;
+			explicitFileType = "wrapper.app-extension";
+			path = "Nerd Reader Preview.appex";
+		};
+		BAEC6461B0D69DDE1B861AEF = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = ../Resources/AppIcon.icns;
+			name = AppIcon.icns;
+			lastKnownFileType = image.icns;
+		};
+		20F35E630DAF44DBFA4C3F68 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = "../Models/rfdetr/manga-panel-rfdetr-med-576-fp16.mlpackage";
+			name = "manga-panel-rfdetr-med-576-fp16.mlpackage";
+			lastKnownFileType = folder.mlpackage;
+		};
+		908B453051B556E053731714 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = PrivacyInfo.xcprivacy;
+			name = PrivacyInfo.xcprivacy;
+			lastKnownFileType = text.xml;
+		};
+		FE43C3F2E5E291657B4564D6 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = Credits.rtf;
+			name = Credits.rtf;
+			lastKnownFileType = text.rtf;
+		};
+		6D1CE39EFD3175A5E71DCC86 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = ../Models/rfdetr/LICENSE;
+			name = LICENSE;
+			lastKnownFileType = text;
+		};
+		48B96D6F53C90F8007574A23 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = ../Models/rfdetr/NOTICE;
+			name = NOTICE;
+			lastKnownFileType = text;
+		};
+		4F1C857159F6DDC3A4022CEF = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = ../Sources/CArchive/libarchive/COPYING;
+			name = COPYING;
+			lastKnownFileType = text;
+		};
+		786F53587825C3DC56319330 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = ../Sources/CLZMA/COPYING.0BSD;
+			name = COPYING.0BSD;
+			lastKnownFileType = text;
+		};
+		51570F093954B65F706F7C19 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = Info.plist;
+			lastKnownFileType = text.plist.xml;
+		};
+		39E93BBFCD70C3D611F1FE94 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = "Preview-Info.plist";
+			lastKnownFileType = text.plist.xml;
+		};
+		D0AE9ECC2F1599A1D30F5D69 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = "Thumbnail-Info.plist";
+			lastKnownFileType = text.plist.xml;
+		};
+		DAD9C788DB413C00F39478F7 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = App.entitlements;
+			lastKnownFileType = text.plist.xml;
+		};
+		50FD07AACA415F6355C84B44 = {
+			isa = PBXFileReference;
+			sourceTree = "<group>";
+			path = ../Resources/QuickLook.entitlements;
+			name = QuickLook.entitlements;
+			lastKnownFileType = text.plist.entitlements;
+		};
+		C0A67626BF6F705A21EFAAD9 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = App;
+			path = ../Sources/ComicReader;
+			sourceTree = "<group>";
+		};
+		524E56BF06229094F6D73939 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = "Quick Look";
+			path = ../Sources/ComicQuickLook;
+			sourceTree = "<group>";
+		};
+		B99F86FF1D45C087B42C3B40 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B7B2AF1D8EFB7EED7E1BC863,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		480DC506F09FB14B003BBC45 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A769039A4E07233E966EC794,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		85E592BFF6C870F76EB0D17D = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				35A9D30CF32651EBF552E3F1,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1D8D5E912302108B5E88C3E7 = {
+			isa = PBXGroup;
+			name = Store;
+			children = (
+				51570F093954B65F706F7C19,
+				39E93BBFCD70C3D611F1FE94,
+				D0AE9ECC2F1599A1D30F5D69,
+				DAD9C788DB413C00F39478F7,
+				50FD07AACA415F6355C84B44,
+				BAEC6461B0D69DDE1B861AEF,
+				20F35E630DAF44DBFA4C3F68,
+				908B453051B556E053731714,
+				FE43C3F2E5E291657B4564D6,
+				6D1CE39EFD3175A5E71DCC86,
+				48B96D6F53C90F8007574A23,
+				4F1C857159F6DDC3A4022CEF,
+				786F53587825C3DC56319330,
+			);
+			sourceTree = "<group>";
+		};
+		5343B21AD303BF1799629894 = {
+			isa = PBXGroup;
+			name = Products;
+			children = (
+				D2A57DC1D883FD21FB995169,
+				8F9C07B91CC661CBA57FCA5F,
+				FDD36441D6F82338DDAE0993,
+			);
+			sourceTree = "<group>";
+		};
+		FAD58DE7366495DB4650CFEF = {
+			isa = PBXGroup;
+			children = (
+				C0A67626BF6F705A21EFAAD9,
+				524E56BF06229094F6D73939,
+				1D8D5E912302108B5E88C3E7,
+				5343B21AD303BF1799629894,
+			);
+			sourceTree = "<group>";
+		};
+		B7C161BB87BB0308FB25E6F6 = {
+			isa = PBXNativeTarget;
+			name = "Nerd Reader Thumbnail";
+			productName = "Nerd Reader Thumbnail";
+			productReference = 8F9C07B91CC661CBA57FCA5F;
+			productType = "com.apple.product-type.app-extension";
+			buildPhases = (
+				ACC66E14D297C1BFC20986BF,
+				B99F86FF1D45C087B42C3B40,
+				156A581678EF69E477BC5CD8,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				524E56BF06229094F6D73939,
+			);
+			packageProductDependencies = (
+				C86BC8C774C7F7A603503FA1,
+			);
+			buildConfigurationList = 945399C6E783EB31C6425F91;
+		};
+		31FDE7B05AC8952DACF4AF8A = {
+			isa = PBXNativeTarget;
+			name = "Nerd Reader Preview";
+			productName = "Nerd Reader Preview";
+			productReference = FDD36441D6F82338DDAE0993;
+			productType = "com.apple.product-type.app-extension";
+			buildPhases = (
+				E07CB2B923C70227B54FBB0D,
+				480DC506F09FB14B003BBC45,
+				F25471357E0C7536B83A7AE9,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				524E56BF06229094F6D73939,
+			);
+			packageProductDependencies = (
+				7ECC071872907E6A17845FC4,
+			);
+			buildConfigurationList = 37BC9E949A6E1D3474B6CB13;
+		};
+		6E4779557EA7C76341DEBBE7 = {
+			isa = PBXNativeTarget;
+			name = "Nerd Reader";
+			productName = "Nerd Reader";
+			productReference = D2A57DC1D883FD21FB995169;
+			productType = "com.apple.product-type.application";
+			buildPhases = (
+				92A608E25B6834A73A4BBC2B,
+				85E592BFF6C870F76EB0D17D,
+				8EE4B4284D9A7265FD34A1BF,
+				BA066B54C0A283266046638C,
+				E8ACC63B1E238F3255C900EE,
+				269605D45C104F12CBCDC8FB,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B7E0BD00480329482A73CF44,
+				90065B8F5A205786CB03A4A4,
+			);
+			fileSystemSynchronizedGroups = (
+				C0A67626BF6F705A21EFAAD9,
+			);
+			packageProductDependencies = (
+				734205B83ABC16F3B8C87028,
+			);
+			buildConfigurationList = E39AD5161013DC7136E27681;
+		};
+		46F86FAA6BBF9AC94A7E4595 = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2730;
+				LastUpgradeCheck = 2730;
+			};
+			buildConfigurationList = CFC0D41C2400D7871D9E01E0;
+			compatibilityVersion = "Xcode 16.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = FAD58DE7366495DB4650CFEF;
+			packageReferences = (
+				A46A1BCE0B67C45BEC8F435B,
+			);
+			productRefGroup = 5343B21AD303BF1799629894;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6E4779557EA7C76341DEBBE7,
+				B7C161BB87BB0308FB25E6F6,
+				31FDE7B05AC8952DACF4AF8A,
+			);
+		};
+		156A581678EF69E477BC5CD8 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F25471357E0C7536B83A7AE9 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8EE4B4284D9A7265FD34A1BF = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				029C0B2C0DB005817FF6DA91,
+				B339115DD7751A6D2B3A5DB3,
+				ED3DE1298EE98AF7B4E2E8BA,
+				B738EE041BE7122E6970CA01,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ACC66E14D297C1BFC20986BF = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E07CB2B923C70227B54FBB0D = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		92A608E25B6834A73A4BBC2B = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B7E0BD00480329482A73CF44 = {
+			isa = PBXTargetDependency;
+			target = B7C161BB87BB0308FB25E6F6;
+			targetProxy = 0666E435F710B07C4E87E62E;
+		};
+		90065B8F5A205786CB03A4A4 = {
+			isa = PBXTargetDependency;
+			target = 31FDE7B05AC8952DACF4AF8A;
+			targetProxy = 0D96DB38B83D934B30CC43F1;
+		};
+		0E92BFEA05612954D1CC7C3D = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.egsamaras.nerdreader.thumbnail;
+				INFOPLIST_FILE = "Thumbnail-Info.plist";
+				CODE_SIGN_ENTITLEMENTS = ../Resources/QuickLook.entitlements;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SKIP_INSTALL = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+			};
+		};
+		B49BA70AD0AA5B4A1285CEB7 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.egsamaras.nerdreader.thumbnail;
+				INFOPLIST_FILE = "Thumbnail-Info.plist";
+				CODE_SIGN_ENTITLEMENTS = ../Resources/QuickLook.entitlements;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SKIP_INSTALL = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+			};
+		};
+		D7FDA12083C51563EF5C2C84 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.egsamaras.nerdreader.preview;
+				INFOPLIST_FILE = "Preview-Info.plist";
+				CODE_SIGN_ENTITLEMENTS = ../Resources/QuickLook.entitlements;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SKIP_INSTALL = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+			};
+		};
+		FDAC7B5AACE6219FB6DAD236 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.egsamaras.nerdreader.preview;
+				INFOPLIST_FILE = "Preview-Info.plist";
+				CODE_SIGN_ENTITLEMENTS = ../Resources/QuickLook.entitlements;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SKIP_INSTALL = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+			};
+		};
+		F5A0FF03A433CE8AAED10D43 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.egsamaras.nerdreader;
+				INFOPLIST_FILE = Info.plist;
+				CODE_SIGN_ENTITLEMENTS = App.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				COREML_CODEGEN_LANGUAGE = None;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+			};
+		};
+		7F40B8AE2B7644514D1AD5D3 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.egsamaras.nerdreader;
+				INFOPLIST_FILE = Info.plist;
+				CODE_SIGN_ENTITLEMENTS = App.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				COREML_CODEGEN_LANGUAGE = None;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+			};
+		};
+		A29E99B3621E192E17928B0B = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				SDKROOT = macosx;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				SWIFT_VERSION = 6.0;
+				MARKETING_VERSION = 1.0;
+				CURRENT_PROJECT_VERSION = 1;
+				CODE_SIGN_STYLE = Automatic;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = NO;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+			};
+		};
+		2D94E7EAB1CAABEC907C8222 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				SDKROOT = macosx;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				SWIFT_VERSION = 6.0;
+				MARKETING_VERSION = 1.0;
+				CURRENT_PROJECT_VERSION = 1;
+				CODE_SIGN_STYLE = Automatic;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+		};
+		945399C6E783EB31C6425F91 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E92BFEA05612954D1CC7C3D,
+				B49BA70AD0AA5B4A1285CEB7,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		37BC9E949A6E1D3474B6CB13 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D7FDA12083C51563EF5C2C84,
+				FDAC7B5AACE6219FB6DAD236,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E39AD5161013DC7136E27681 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F5A0FF03A433CE8AAED10D43,
+				7F40B8AE2B7644514D1AD5D3,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CFC0D41C2400D7871D9E01E0 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A29E99B3621E192E17928B0B,
+				2D94E7EAB1CAABEC907C8222,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A46A1BCE0B67C45BEC8F435B = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+		C86BC8C774C7F7A603503FA1 = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ComicCore;
+		};
+		7ECC071872907E6A17845FC4 = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ComicCore;
+		};
+		734205B83ABC16F3B8C87028 = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ComicCore;
+		};
+	};
+	rootObject = 46F86FAA6BBF9AC94A7E4595;
+}

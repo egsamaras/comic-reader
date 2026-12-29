@@ -7,7 +7,7 @@ struct ComicReaderApp: App {
     private let model = ReaderModel.shared
 
     var body: some Scene {
-        Window("Comic Reader", id: "reader") {
+        Window(Prefs.appName, id: "reader") {
             ReaderView(model: model)
         }
         .defaultSize(width: 1000, height: 860)
