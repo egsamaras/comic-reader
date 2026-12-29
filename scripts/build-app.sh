@@ -25,6 +25,8 @@ for kind in Thumbnail Preview; do
   cp "${bin:h}/ComicQuickLook" "$x/Contents/MacOS/"
   cp Resources/$kind-Info.plist "$x/Contents/Info.plist"
 done
+# Debugging information names folders on the Mac that built the app, which do not belong in a download.
+strip -S "$app/Contents/MacOS/ComicReader" $app/Contents/PlugIns/*/Contents/MacOS/ComicQuickLook
 identity=$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')
 if [[ -n $identity ]]; then
   codesign --force --options runtime --entitlements Resources/QuickLook.entitlements --sign "$identity" $plugins
