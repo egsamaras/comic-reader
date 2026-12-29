@@ -11,7 +11,7 @@ public enum PanelCleanup {
     public static func clean(_ raw: [Box], text: [CGRect] = [], faintText: [CGRect] = [], threshold: Double, image: CGImage, fillGaps: Bool = true) -> PanelResult {
         var r = steps(raw, text: text, threshold: threshold, image: image, fillGaps: fillGaps)
         // Last of all, so that wider panels change neither their order nor whether they are trusted.
-        r.panels = fitLettering(r.panels, text: text + faintText)
+        r.panels = fitLettering(dropPieces(r.panels, raw: raw), text: text + faintText)
         return r
     }
 
@@ -224,6 +224,18 @@ public enum PanelCleanup {
             guard let (i, j) = pair else { return boxes }
             boxes[i] = Box(rect: boxes[i].rect.union(boxes[j].rect), score: max(boxes[i].score, boxes[j].score))
             boxes.remove(at: j)
+        }
+    }
+
+    /// A picture sometimes comes back whole and also as a doubtful piece of itself: as high or as wide as the picture and reaching one end of it.
+    /// Reading both would show that part twice, and the whole leaves nothing out.
+    static func dropPieces(_ panels: [CGRect], raw: [Box]) -> [CGRect] {
+        panels.filter { p in
+            let score = raw.max { $0.rect.iou(p) < $1.rect.iou(p) }?.score ?? 1
+            return score >= sure || !panels.contains { whole in
+                p.area < 0.85 * whole.area && p.fraction(inside: whole) > 0.9
+                    && [p.minX - whole.minX, whole.maxX - p.maxX, p.minY - whole.minY, whole.maxY - p.maxY].filter { abs($0) < 0.02 }.count == 3
+            }
         }
     }
 

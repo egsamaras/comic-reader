@@ -244,6 +244,18 @@ private func r(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect { C
         #expect(PanelCleanup.joinHalves(certain).count == 2)
     }
 
+    @Test func aPieceOfAPictureIsNotReadAgain() {
+        // The picture at the bottom right has a straight line partly down it, which the detector half takes for the edge of a panel.
+        let art = [r(0.05, 0.05, 0.9, 0.27), r(0.05, 0.35, 0.43, 0.27), r(0.52, 0.35, 0.43, 0.27), r(0.05, 0.65, 0.25, 0.3), r(0.34, 0.65, 0.61, 0.3)], piece = r(0.7, 0.65, 0.25, 0.3)
+        let image = layered(art.map { ($0, 0.6, true) } + [(r(0.7, 0.77, 0.25, 0.18), 0.3, false)])
+        func steps(_ score: Double) -> [CGRect] { PanelCleanup.clean(art.dropLast().map { box($0) } + [box(art[4], 0.65), box(piece, score)], threshold: 0.5, image: image).steps }
+        let out = steps(0.66)
+        #expect(out.count == 5 && zip(out, art).allSatisfy { $0.iou($1) > 0.9 }, "\(out)")
+        #expect(steps(0.95).count == 6)
+        // Clear of the picture's sides it is an inset, and beside it a panel.
+        for other in [r(0.7, 0.7, 0.2, 0.15), r(0.05, 0.65, 0.25, 0.3)] { #expect(PanelCleanup.dropPieces([art[4], other], raw: [box(art[4]), box(other, 0.6)]).count == 2) }
+    }
+
     @Test func oneDoubtfulPanelMeansTheWholePage() {
         let two = [r(0.05, 0.05, 0.9, 0.42), r(0.05, 0.53, 0.9, 0.42)], image = page(two)
         #expect(PanelCleanup.clean(two.map { box($0) }, threshold: 0.5, image: image).steps.count == 2)
