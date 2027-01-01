@@ -17,9 +17,9 @@ enum Prefs {
     static let recents = isTestRun ? "recentComicsTest" : "recentComics"
     static let swipeAnimation = "swipeAnimation", swipeSensitivity = "swipeSensitivity", scrollSpeed = "scrollSpeed",
                panelAnimation = "panelAnimation", panelDim = "panelDim", panelWholeFirst = "panelWholeFirst", closeUp = "closeUpWithoutPanels",
-               fit = "newComicFit", pages = "newComicPages", panels = "newComicPanels", direction = "newComicDirection", background = "background", selectText = "selectText"
+               fit = "newComicFit", pages = "newComicPages", panels = "newComicPanels", cinemaPace = "cinemaPace", cinemaDrift = "cinemaDrift", direction = "newComicDirection", background = "background", selectText = "selectText"
     static let defaults: [String: any Sendable] = [
-        swipeAnimation: true, swipeSensitivity: 1.0, scrollSpeed: 1.0, panelAnimation: true, panelDim: 0.6, panelWholeFirst: false, closeUp: true,
+        swipeAnimation: true, swipeSensitivity: 1.0, scrollSpeed: 1.0, panelAnimation: true, panelDim: 0.6, panelWholeFirst: false, closeUp: true, cinemaPace: 1.0, cinemaDrift: true,
         fit: FitMode.page.rawValue, pages: NewComic.asLast.rawValue, panels: NewComic.asLast.rawValue, direction: NewComic.off.rawValue, background: "141414", selectText: true,
     ]
     static func register() { UserDefaults.standard.register(defaults: defaults) }
@@ -30,6 +30,9 @@ enum Prefs {
     static var newPages: NewComic { NewComic(rawValue: string(pages)) ?? .asLast }
     static var newPanels: NewComic { NewComic(rawValue: string(panels)) ?? .asLast }
     static var newDirection: NewComic { NewComic(rawValue: string(direction)) ?? .off }
+    static var pace: Double { UserDefaults.standard.double(forKey: cinemaPace) }
+    /// "1.25×"
+    static func paceText(_ p: Double) -> String { p.formatted(.number.precision(.fractionLength(0...2))) + "×" }
     static var backgroundColour: NSColor { colour(string(background)) }
 
     /// Colours are kept as six hex digits, so the setting stays readable.
@@ -54,6 +57,7 @@ enum DefaultApp {
 }
 
 struct SettingsView: View {
+    @State var tab = 0
     @AppStorage(Prefs.fit) private var fit = FitMode.page
     @AppStorage(Prefs.pages) private var pages = NewComic.asLast
     @AppStorage(Prefs.panels) private var panels = NewComic.asLast
@@ -67,48 +71,61 @@ struct SettingsView: View {
     @AppStorage(Prefs.panelDim) private var dim = 0.6
     @AppStorage(Prefs.panelWholeFirst) private var wholeFirst = false
     @AppStorage(Prefs.closeUp) private var closeUp = true
+    @AppStorage(Prefs.cinemaPace) private var pace = 1.0
+    @AppStorage(Prefs.cinemaDrift) private var drift = true
     @State private var isDefault = DefaultApp.isSet
 
     private func choices(_ title: String, _ value: Binding<NewComic>, off: String, on: String) -> some View {
         Picker(title, selection: value) { Text("Same as the last comic").tag(NewComic.asLast); Text(off).tag(NewComic.off); Text(on).tag(NewComic.on) }
     }
 
+    private func form(@ViewBuilder _ sections: () -> some View) -> some View { Form(content: sections).formStyle(.grouped).frame(width: 480).fixedSize() }
+
     var body: some View {
-        Form {
-            Section {
-                Picker("Fit", selection: $fit) { ForEach(FitMode.allCases, id: \.self) { Text($0.title).tag($0) } }
-                choices("Pages", $pages, off: "One at a time", on: "Two side by side")
-                choices("Panel mode", $panels, off: "Off", on: "On")
-                choices("Reading direction", $direction, off: "Left to right", on: "Right to left")
-            } header: { Text("Comics you have not read before") } footer: { Text("Every other comic opens the way you left it.").foregroundStyle(.secondary) }
-            Section("Page") {
-                ColorPicker("Background", selection: Binding(get: { Color(nsColor: Prefs.colour(background)) }, set: { background = Prefs.hex(NSColor($0)) }), supportsOpacity: false)
-                Toggle("Select and copy text on the page", isOn: $selectText)
-            }
-            Section("Panel mode") {
-                Toggle("Animate the move between panels", isOn: $panelAnimation)
-                Toggle("Show the whole page before its first panel", isOn: $wholeFirst)
-                Toggle("Read pages without panels in two halves", isOn: $closeUp).help("Only pages with lettering to read. Covers and full-page pictures stay whole.")
-                Slider(value: $dim, in: 0...1) { Text("Dim the rest of the page") } minimumValueLabel: { Text("Off") } maximumValueLabel: { Text("Black") }
-            }
-            Section("Trackpad") {
-                Toggle("Animate page turns when swiping", isOn: $animate)
-                Slider(value: $swipe, in: 0.4...2.5) { Text("Swipe sensitivity") } minimumValueLabel: { Text("Firm") } maximumValueLabel: { Text("Light") }
-                Slider(value: $scroll, in: 0.4...2.5) { Text("Scroll speed") } minimumValueLabel: { Text("Slow") } maximumValueLabel: { Text("Fast") }
-            }
-            Section {
-                HStack {
-                    if isDefault { Text("\(Prefs.appName) opens your comics by default.").foregroundStyle(.secondary) }
-                    else if FileScope.isSandboxed { Text("To open comics here by default, select one in Finder, choose File › Get Info, pick \(Prefs.appName) under “Open with”, then “Change All…”.").font(.callout).foregroundStyle(.secondary) }
-                    else { Button("Open Comics With \(Prefs.appName)…") { Task { await DefaultApp.set(); isDefault = DefaultApp.isSet } }.help("For .cbz, .cbr and .cb7 files. macOS will ask you to confirm.") }
-                    Spacer()
-                    Button("Restore Defaults") { Prefs.reset() }
-                }
+        TabView(selection: $tab) {
+            Tab("Reading", systemImage: "book", value: 0) { form { reading } }
+            Tab("Panels", systemImage: "viewfinder", value: 1) { form { panelsAndPlaying } }
+        }
+        .onAppear { isDefault = DefaultApp.isSet }
+    }
+
+    @ViewBuilder private var reading: some View {
+        Section {
+            Picker("Fit", selection: $fit) { ForEach(FitMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+            choices("Pages", $pages, off: "One at a time", on: "Two side by side")
+            choices("Panel mode", $panels, off: "Off", on: "On")
+            choices("Reading direction", $direction, off: "Left to right", on: "Right to left")
+        } header: { Text("Comics you have not read before") } footer: { Text("Every other comic opens the way you left it.").foregroundStyle(.secondary) }
+        Section("Page") {
+            ColorPicker("Background", selection: Binding(get: { Color(nsColor: Prefs.colour(background)) }, set: { background = Prefs.hex(NSColor($0)) }), supportsOpacity: false)
+            Toggle("Select and copy text on the page", isOn: $selectText)
+        }
+        Section("Trackpad") {
+            Toggle("Animate page turns when swiping", isOn: $animate)
+            Slider(value: $swipe, in: 0.4...2.5) { Text("Swipe sensitivity") } minimumValueLabel: { Text("Firm") } maximumValueLabel: { Text("Light") }
+            Slider(value: $scroll, in: 0.4...2.5) { Text("Scroll speed") } minimumValueLabel: { Text("Slow") } maximumValueLabel: { Text("Fast") }
+        }
+        Section {
+            HStack {
+                if isDefault { Text("\(Prefs.appName) opens your comics by default.").foregroundStyle(.secondary) }
+                else if FileScope.isSandboxed { Text("To open comics here by default, select one in Finder, choose File › Get Info, pick \(Prefs.appName) under “Open with”, then “Change All…”.").font(.callout).foregroundStyle(.secondary) }
+                else { Button("Open Comics With \(Prefs.appName)…") { Task { await DefaultApp.set(); isDefault = DefaultApp.isSet } }.help("For .cbz, .cbr and .cb7 files. macOS will ask you to confirm.") }
+                Spacer()
+                Button("Restore Defaults") { Prefs.reset() }.help("In both tabs.")
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize()
-        .onAppear { isDefault = DefaultApp.isSet }
+    }
+
+    @ViewBuilder private var panelsAndPlaying: some View {
+        Section("Panel mode") {
+            Toggle("Animate the move between panels", isOn: $panelAnimation)
+            Toggle("Show the whole page before its first panel", isOn: $wholeFirst)
+            Toggle("Read pages without panels in two halves", isOn: $closeUp).help("Only pages with lettering to read. Covers and full-page pictures stay whole.")
+            Slider(value: $dim, in: 0...1) { Text("Dim the rest of the page") } minimumValueLabel: { Text("Off") } maximumValueLabel: { Text("Black") }
+        }
+        Section("Playing") {
+            Picker("Pace", selection: $pace) { ForEach(Cinema.paces, id: \.self) { Text(Prefs.paceText($0)).tag($0) } }
+            Toggle("Move slowly across each panel", isOn: $drift).help("Always off while Reduce Motion is on in System Settings.")
+        }
     }
 }

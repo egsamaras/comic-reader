@@ -26,7 +26,7 @@ struct ReaderView: View {
             if model.helpVisible { HelpCard(rightToLeft: model.rightToLeft) }
         }
         .overlay(alignment: .bottom) {
-            if model.comic != nil, model.edit == nil {
+            if model.comic != nil, model.edit == nil, !model.helpVisible {   // the list of keys needs the room
                 ZStack { if model.controlsVisible { ViewThatFits(in: .horizontal) { ControlBar(model: model); ControlBar(model: model, compact: true) }.transition(.opacity) } }
                     .padding(.bottom, 14)
                     .animation(.easeOut(duration: 0.25), value: model.controlsVisible)
@@ -55,6 +55,7 @@ struct ControlBar: View {
     var compact = false
     /// The button under the pointer, by its icon. Its title shows above it.
     @State var hovered: String?
+    @AppStorage(Prefs.cinemaPace) private var pace = 1.0
 
     var body: some View {
         HStack(spacing: compact ? 11 : 16) {
@@ -72,6 +73,13 @@ struct ControlBar: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(model.pageText) of \(model.pageCount)" + (model.panelMode ? ", \(panelText)" : ""))
             arrow("chevron.right", "→", on: !model.rightToLeft)
+            button(model.isPlaying ? "pause.fill" : "play.fill", model.isPlaying ? "Pause (any key)" : "Play (C)", id: "play") { model.togglePlay() }.foregroundStyle(model.isPlaying ? Color.accentColor : .primary)
+            if model.isPlaying {
+                // Round and round: after the fastest comes the slowest.
+                Button { if pace >= Cinema.paces.last! { pace = Cinema.paces.first! } else { model.changePace(faster: true) } } label: { Text(Prefs.paceText(pace)).font(.callout).monospacedDigit().fixedSize().contentShape(Rectangle()) }
+                    .buttonStyle(.plain).focusable(false).accessibilityLabel("Pace \(Prefs.paceText(pace))")
+                    .modifier(Titled(title: "Pace (, slower  . faster)", id: "pace", hovered: $hovered))
+            }
             Divider().frame(height: 20)
             if !compact {
                 ForEach(Array([(FitMode.page, "rectangle.portrait.arrowtriangle.2.inward"), (.height, "arrow.up.and.down"), (.width, "arrow.left.and.right"), (.actual, "1.magnifyingglass")].enumerated()), id: \.element.0) { n, fit in
@@ -114,10 +122,10 @@ struct ControlBar: View {
         button(icon, "\(on ? "Next" : "Previous") \(model.panelMode ? "panel" : "page") (\(key))") { if on { model.next() } else { model.previous() } }
     }
 
-    private func button(_ icon: String, _ title: String, off: Bool = false, _ action: @escaping () -> Void) -> some View {
+    private func button(_ icon: String, _ title: String, id: String? = nil, off: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: icon).frame(width: 22, height: 22).contentShape(Rectangle()) }
             .buttonStyle(.plain).focusable(false).disabled(off).accessibilityLabel(title)
-            .modifier(Titled(title: title, id: icon, hovered: $hovered))
+            .modifier(Titled(title: title, id: id ?? icon, hovered: $hovered))
     }
 }
 
@@ -292,6 +300,7 @@ private struct HelpCard: View {
         (rightToLeft ? "←  →" : "→  ←", "Next, previous page (also swipe sideways)"), ("Space  ⇧Space", "Scroll down or up, then turn the page"),
         ("Home  End", "First, last page (fn ← and fn → on a MacBook)"), ("G", "Go to page"),
         ("P", "Panel mode: \(rightToLeft ? "← →" : "→ ←") then step through panels (fn ↑ ↓ still turn pages)"), ("Z", "In panel mode, whole page and back (also pinch out and in)"), ("E", "Edit this page's panels"),
+        ("C", "Play; any key, click or swipe pauses"), (",  .", "While playing, slower and faster"),
         ("D", "Two pages side by side"), ("S", "Shift the pairs by one page, when the wrong pages face each other"),
         ("M", "Read right to left, like manga, and back"),
         ("R  ⇧R", "Rotate every page right, left (stays until you change it)"), ("T", "Page strip"),

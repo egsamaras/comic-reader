@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [self] in
             if !openedSomething { ReaderModel.shared.reopenLast() }
         }
+        Lettering.prepare()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -85,6 +86,10 @@ struct ReaderCommands: Commands {
             Group {
                 Toggle("Panel Mode", isOn: Binding(get: { model.panelMode }, set: { _ in model.togglePanelMode() })).keyboardShortcut("p", modifiers: [.command, .shift]).disabled(model.edit != nil)
                 Button(model.peeking ? "Back to Panel" : "Show Whole Page") { model.togglePeek() }.disabled(!model.canPeek)
+                Divider()
+                Button(model.isPlaying ? "Pause" : "Play") { model.togglePlay() }.keyboardShortcut("p", modifiers: [.command, .option])
+                Button("Play Faster") { model.changePace(faster: true) }
+                Button("Play Slower") { model.changePace(faster: false) }
                 Divider()
                 Button(model.edit == nil ? "Edit Panels" : "Finish Editing") { model.toggleEdit() }.keyboardShortcut("e")
             }.disabled(model.comic == nil)

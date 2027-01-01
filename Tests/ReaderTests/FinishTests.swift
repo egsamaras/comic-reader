@@ -76,14 +76,16 @@ extension PanelModeTests {
     }
 
     @Test func settingsWindowFits() async throws {
-        let host = NSHostingView(rootView: SettingsView())
-        let win = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
-        win.isReleasedWhenClosed = false; win.contentView = host; win.appearance = NSAppearance(named: .aqua); host.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(host.fittingSize.height < 850, "fits a MacBook screen")
-        if let out = ProcessInfo.processInfo.environment["SNAPSHOTS"], let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
-            host.cacheDisplay(in: host.bounds, to: rep)
-            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out).appendingPathComponent("settings.png"))
+        for tab in [0, 1] {
+            let host = NSHostingView(rootView: SettingsView(tab: tab))
+            let win = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false; win.contentView = host; win.appearance = NSAppearance(named: .aqua); host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(host.fittingSize.height < 850, "fits a MacBook screen")
+            if let out = ProcessInfo.processInfo.environment["SNAPSHOTS"], let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out).appendingPathComponent("settings \(tab).png"))
+            }
         }
     }
 }

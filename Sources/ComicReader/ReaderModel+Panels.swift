@@ -34,6 +34,7 @@ extension ReaderModel {
 
     func togglePanelMode() {
         guard comic != nil, edit == nil else { return }
+        if panelMode { pause() }
         panelMode.toggle()
         if panelMode { arrive(.first); lookForPanels() } else { peeking = false; finder?.rest() }
         pageView?.refocus(animated: true)
@@ -63,6 +64,7 @@ extension ReaderModel {
     /// Zooms out to the whole page and back in. Does nothing where the whole page is the step.
     func togglePeek() {
         guard canPeek else { return }
+        pause()
         peeking.toggle()
         pageView?.refocus(animated: true)
     }
@@ -114,6 +116,7 @@ extension ReaderModel {
 
     func toggleEdit() {
         guard comic != nil else { return }
+        pause()
         if edit == nil {
             offer = nil; goToText = nil; helpVisible = false; peeking = false
             edit = PanelEdit([])

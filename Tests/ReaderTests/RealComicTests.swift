@@ -161,4 +161,41 @@ import ComicFixtures
         }
         print("\(file.lastPathComponent): \(count) pages in \(sheets.count) sheets, \(steps + 1) steps, decoded pages peak \(peak >> 20) MB")
     }
+
+    /// Plays the first pages with the clock turned fast, and says how long each step would have stayed.
+    @Test(arguments: comics) func playsARealComic(_ path: String) async throws {
+        Prefs.register()
+        let file = URL(fileURLWithPath: path), before = try FileManager.default.attributesOfItem(atPath: path)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let detector = try ModelDetector(package: root.appendingPathComponent("build/Comic Reader.app/Contents/Resources/manga-panel-rfdetr-med-576-fp16.mlmodelc"))
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent("real-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: data) }
+        let model = ReaderModel(store: ProgressStore(folder: data), panelStores: PanelStores(folder: data)) { try detector.detect($0) }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 860), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = PageView(model: model)
+        model.pageView = view; window.contentView = view; view.frame = CGRect(x: 0, y: 0, width: 1400, height: 860)
+        func wait(_ what: String, _ ok: () -> Bool) async throws {
+            for _ in 0..<9000 { if ok() { return }; model.tick(0); try await Task.sleep(for: .milliseconds(10)) }
+            Issue.record("timed out waiting for \(what)")
+        }
+        model.open(file)
+        try await wait("open") { model.comic != nil && !model.isOpening && model.loader?.page(0) != nil }
+        model.play(); model.playback.ticker?.cancel()
+        var all: [Double] = [], words = 0, still = 0.0
+        while model.isPlaying, model.page < min(Int(ProcessInfo.processInfo.environment["PAGES"] ?? "") ?? 12, model.pageCount - 1) {
+            let page = model.page
+            try await wait("page \(page)") { model.steps != nil && model.playback.words[page] != nil && (model.loader!.page(page) != nil || model.loader!.hasFailed(page)) }
+            model.tick(0)
+            let lines = model.linesInStep ?? [], stays = model.playback.planned
+            let take = Cinema.take(panel: view.viewport.onScreen(model.focus!.part).size, view: view.bounds.size, wholePage: model.step.index == nil, rightToLeft: false, seconds: stays, lines: lines)
+            all.append(stays); words += lines.map(\.words).reduce(0, +); still += take.holdFirst + take.holdLast
+            print("page \(page + 1) step \(model.step.index.map { "\($0 + 1)" } ?? "whole"): \(lines.map(\.words).reduce(0, +)) words, \(String(format: "%.1f s, zoom %.2f, held %.1f + %.1f", stays, take.from.zoom, take.holdFirst, take.holdLast))")
+            model.tick(200)
+        }
+        let sorted = all.sorted(), total = all.reduce(0, +)
+        print("steps \(all.count), \(words) words, \(Int(total)) s in all, middle \(String(format: "%.1f", sorted[sorted.count / 2])), longest \(String(format: "%.1f", sorted.last!)), held still \(Int(still)) s")
+        let after = try FileManager.default.attributesOfItem(atPath: path)
+        #expect(before[.modificationDate] as? Date == after[.modificationDate] as? Date && before[.size] as? Int == after[.size] as? Int, "the comic itself is never touched")
+    }
 }

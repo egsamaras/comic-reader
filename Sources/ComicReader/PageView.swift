@@ -34,6 +34,8 @@ final class PageView: NSView {
     private var port = Viewport(viewSize: .zero, pageSize: .zero)
     /// Holds the page and the dimming, so both can fade together.
     private let stage = CALayer(), dim = CAShapeLayer(), editor = EditorLayer()
+    /// Inside the stage, holding the same things: what moves slowly while a comic plays. The glow lies over all but the current panel.
+    private let camera = CALayer(), glow = CALayer(), glowPicture = CALayer(), glowHole = CAShapeLayer()
     /// The pages of the sheet on screen; the second is empty unless that is a pair.
     private let leaves = [Leaf(), Leaf()], pages = CALayer(), loupe = CALayer()
     private var sheet = Sheet(0)
@@ -60,7 +62,11 @@ final class PageView: NSView {
         for l in leaves { pages.addSublayer(l.page); loupe.addSublayer(l.loupe) }
         dim.fillRule = .evenOdd
         dim.fillColor = CGColor(gray: 0, alpha: 1)
-        stage.addSublayer(pages); stage.addSublayer(dim)
+        glowHole.fillRule = .evenOdd
+        glow.mask = glowHole; glow.opacity = 0
+        glow.addSublayer(glowPicture)
+        [pages, dim, glow].forEach(camera.addSublayer)
+        stage.addSublayer(camera)
         ([stage, editor] + leaves.map(\.notice) + [loupe]).forEach(root.addSublayer)
         text.overlays.forEach(addSubview)
         paintBackground()
@@ -102,6 +108,7 @@ final class PageView: NSView {
         guard newSize != port.viewSize else { return }
         port.viewSize = newSize
         place()
+        if model.isPlaying, model.playback.rolling { drift(starting: false) }
         requestSoon()   // the page stays put; only its sharpness may need to catch up
     }
 
@@ -110,13 +117,16 @@ final class PageView: NSView {
     }
 
     private func place(animated: Bool = false) {
-        let hole = holePath
+        let hole = holePath, glowing = model.isPlaying ? holeForGlow : hole
         let frames = frames
-        let moves = zip(leaves, frames).contains { !Leaf.isPut($0.page, over: $1, sheet.rotation) } || dim.path != hole
-        if animated, moves, hasPicture { glide(to: frames, hole) }
-        else if moves { (leaves.map(\.page) + [dim]).forEach { $0.removeAnimation(forKey: "glide") } }
+        let moves = zip(leaves, frames).contains { !Leaf.isPut($0.page, over: $1, sheet.rotation) } || dim.path != hole || glowHole.path != glowing
+        if animated, moves, hasPicture { glide(to: frames, hole, glowing) }
+        else if moves { (leaves.map(\.page) + [dim, glowHole]).forEach { $0.removeAnimation(forKey: "glide") } }
         quietly {
             stage.frame = bounds; dim.frame = bounds; pages.frame = bounds
+            camera.bounds = bounds; camera.position = CGPoint(x: bounds.midX, y: bounds.midY)   // it may be enlarged, when it has no frame to set
+            glow.frame = bounds; glowHole.frame = bounds; glowHole.path = glowing
+            Leaf.put(glowPicture, over: bounds.insetBy(dx: -4, dy: -4), sheet.rotation)
             for (l, f) in zip(leaves, frames) {
                 Leaf.put(l.page, over: f, sheet.rotation)
                 let over = sheet.isPair ? f : bounds
@@ -125,7 +135,7 @@ final class PageView: NSView {
             dim.path = hole
             dim.opacity = Float(min(max(UserDefaults.standard.double(forKey: Prefs.panelDim), 0), 1))
         }
-        text.place(model.edit == nil ? frames : [.zero, .zero])   // out of the way of the mouse while panels are edited
+        text.place(model.edit == nil && !model.isPlaying ? frames : [.zero, .zero])   // out of the way of the mouse while panels are edited or playing
         moveLoupe()
         editChanged()
     }
@@ -173,7 +183,7 @@ final class PageView: NSView {
     private var animatesPanels: Bool { UserDefaults.standard.bool(forKey: Prefs.panelAnimation) }
 
     /// Moves smoothly from wherever the page is on screen right now, even halfway through the last move.
-    private func glide(to frames: [CGRect], _ hole: CGPath) {
+    private func glide(to frames: [CGRect], _ hole: CGPath, _ glowing: CGPath) {
         func run(_ layer: CALayer, _ changes: [(String, Any?, Any?)]) {
             let g = CAAnimationGroup()
             g.animations = changes.map { key, from, to in
@@ -181,7 +191,7 @@ final class PageView: NSView {
                 a.fromValue = from; a.toValue = to
                 return a
             }
-            g.duration = 0.32
+            g.duration = model.isPlaying ? ReaderModel.glide : 0.32
             g.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             layer.add(g, forKey: "glide")
         }
@@ -190,6 +200,74 @@ final class PageView: NSView {
             run(l.page, [("position", now.position, CGPoint(x: f.midX, y: f.midY)), ("bounds", now.bounds, CGRect(origin: .zero, size: sheet.rotation.apply(f.size)))])
         }
         run(dim, [("path", (dim.presentation() ?? dim).path, hole)])
+        run(glowHole, [("path", (glowHole.presentation() ?? glowHole).path, glowing)])
+    }
+
+    // MARK: Playing
+
+    /// A new page has come up while playing, so the view starts at its first panel instead of moving there.
+    private var isFreshPage = false
+    private var glowingFor: (page: Int, step: PanelStep)?
+
+    /// As `holePath`, but a whole page also glows, in the space beside it.
+    private var holeForGlow: CGPath {
+        let p = CGMutablePath()
+        p.addRect(bounds.insetBy(dx: -4, dy: -4))
+        p.addRect(model.focus.map { port.onScreen($0.part) } ?? bounds)
+        return p
+    }
+
+    private func transform(_ s: Cinema.Shot) -> CATransform3D { CATransform3DScale(CATransform3DMakeTranslation(s.x, s.y, 0), s.zoom, s.zoom, 1) }
+
+    /// Moves slowly across the current panel for the time it stays; `starting` when it has only just become the current one.
+    /// Otherwise it goes on from where it is, for the time that is left.
+    func drift(starting: Bool) {
+        guard let focus = model.focus else { return }
+        let total = model.playback.planned, spent = starting ? 0 : min(model.playback.spent, total - 0.1), stays = total - ReaderModel.glide
+        let moves = UserDefaults.standard.bool(forKey: Prefs.cinemaDrift) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let take = moves ? Cinema.take(panel: port.onScreen(focus.part).size, view: bounds.size, wholePage: model.step.index == nil, rightToLeft: model.rightToLeft, seconds: stays, lines: model.linesInStep ?? []) : .init()
+        let from = transform(take.from), to = transform(take.to)
+        // A new page comes up at its first view; within a page the view glides there.
+        let jumps = starting && (isFreshPage || !animatesPanels)
+        let plan: [(TimeInterval, CATransform3D)] = [(ReaderModel.glide, from), (ReaderModel.glide + take.holdFirst, from), (total - take.holdLast, to), (total, to)]
+        let keys = [(spent, jumps ? from : camera.presentation()?.transform ?? camera.transform)] + plan.filter { $0.0 > spent }
+        let a = CAKeyframeAnimation(keyPath: "transform")
+        a.values = keys.map(\.1)
+        a.keyTimes = keys.map { NSNumber(value: ($0.0 - spent) / (total - spent)) }
+        a.timingFunctions = keys.dropFirst().map { _ in CAMediaTimingFunction(name: .easeInEaseOut) }
+        a.duration = total - spent
+        quietly { camera.transform = to }
+        camera.add(a, forKey: "drift")
+        if starting { isFreshPage = false }
+        light()
+    }
+
+    /// Fetches the glow for the current step, off the main thread, and fades it in.
+    private func light() {
+        let page = model.page, step = model.step
+        guard glowingFor?.page != page || glowingFor?.step != step, let image = model.loader?.page(page)?.image else { return }
+        glowingFor = (page, step)
+        let part = step.index.flatMap { i in model.steps.flatMap { $0.indices.contains(i) ? $0[i] : nil } } ?? Sheet.whole
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let picture = Cinema.glow(of: image, part: part)
+            await MainActor.run {
+                guard let self, self.model.isPlaying, self.glowingFor?.page == page, self.glowingFor?.step == step else { return }
+                self.fade { self.glowPicture.contents = picture; self.glow.opacity = picture == nil ? 0 : 1 }
+            }
+        }
+    }
+    private func fade(_ change: () -> Void) { CATransaction.begin(); CATransaction.setAnimationDuration(ReaderModel.glide); change(); CATransaction.commit() }
+
+    /// Playing has stopped: back to the whole panel, standing still.
+    func settle() {
+        let a = CABasicAnimation(keyPath: "transform")
+        a.fromValue = camera.presentation()?.transform ?? camera.transform; a.toValue = CATransform3DIdentity
+        a.duration = 0.35; a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        quietly { camera.transform = CATransform3DIdentity }
+        camera.add(a, forKey: "drift")
+        fade { glow.opacity = 0 }
+        glowingFor = nil; isFreshPage = false
+        place(); request(); findText()
     }
 
     /// Points the window at the panel, or whole page, that the model says is current.
@@ -206,9 +284,11 @@ final class PageView: NSView {
             request()
             present(slide: 0)
         } else {
+            isFreshPage = false
             place(animated: animated && animatesPanels)
             request()
         }
+        if model.isPlaying { model.stepShown() }
         announce()
         hidePointerIfReading()
     }
@@ -237,6 +317,7 @@ final class PageView: NSView {
     /// Offers the lettering of whatever is on screen for selection.
     private func findText() {
         textWasOn = PageText.isOn
+        if model.isPlaying { return }   // nothing can be selected then; found when it stops
         let textHadKeys = text.overlays.contains { o in (window?.firstResponder as? NSView)?.isDescendant(of: o) ?? false }
         text.show(sheet.pages.map { ($0, model.loader?.page($0)?.image) }, turned: sheet.rotation)
         if textHadKeys, !text.hasSelection { takeKeys() }   // a hidden view would lose them to nobody
@@ -257,7 +338,7 @@ final class PageView: NSView {
             for p in model.sheet.pages { panels![p] = p == model.page ? model.steps : model.readingSteps(p).steps }
         }
         return .init(viewSize: port.viewSize, backing: port.backing, mode: model.edit == nil ? model.fitMode : .page, zoom: port.focus == nil ? model.zoom : port.zoom,
-                     boost: loupeOn ? Self.loupePower : 1, panels: panels)
+                     boost: loupeOn ? Self.loupePower : model.isPlaying ? Cinema.mostZoom : 1, panels: panels)
     }
     private func request() { model.loader?.focus(on: model.sheet, nearby: model.nearby(forward: forward), display: display) }
     private func requestSoon() {
@@ -316,8 +397,13 @@ final class PageView: NSView {
         let slide = model.panelMode ? 0 : slide
         if model.panelMode, isNew, shown != nil, animatesPanels {
             let fade = CATransition()
-            fade.duration = 0.15
+            fade.duration = model.isPlaying ? ReaderModel.glide : 0.15
             stage.add(fade, forKey: "fade")
+        }
+        if isNew, model.isPlaying {
+            camera.removeAnimation(forKey: "drift")
+            quietly { camera.transform = CATransform3DIdentity }
+            isFreshPage = true
         }
         if slide != 0, isNew, hasPicture { slideOut(slide) }
         quietly {
@@ -342,6 +428,7 @@ final class PageView: NSView {
         findText()
         spin(zip(ready, failed).contains { $0 == nil && !$1 })
         announce()
+        if model.isPlaying { if isNew { model.stepShown() } else { model.tick(0) } }
     }
     private var sizeIsGuess = false, movedSinceShown = false
 
@@ -372,7 +459,7 @@ final class PageView: NSView {
                 copy.setAffineTransform(l.page.affineTransform()); copy.bounds = l.page.bounds; copy.position = l.page.position
                 old.addSublayer(copy)
             }
-            stage.insertSublayer(old, below: pages)
+            camera.insertSublayer(old, below: pages)
         }
         CATransaction.begin()
         CATransaction.setCompletionBlock { old.removeFromSuperlayer() }
@@ -392,6 +479,13 @@ final class PageView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         guard model.comic != nil else { return }
+        // The swipe that stops a playing comic does nothing else, all the way to its end.
+        if model.isPlaying {
+            if abs(event.scrollingDeltaX) + abs(event.scrollingDeltaY) > 1 { model.pause(); isSpent = !event.phase.isEmpty }
+            return
+        }
+        if event.phase.contains(.began) || event.phase.isEmpty && event.momentumPhase.isEmpty { isSpent = false }
+        if isSpent { return }
         let speed = UserDefaults.standard.double(forKey: Prefs.scrollSpeed)
         let line: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 12
         let dx = event.scrollingDeltaX * line, dy = event.scrollingDeltaY * line
@@ -410,6 +504,8 @@ final class PageView: NSView {
         pan(dx * speed, dy * speed)
     }
 
+    private var isSpent = false
+
     private func pan(_ dx: CGFloat, _ dy: CGFloat) {
         port.pan(dx: dx, dy: dy)
         movedSinceShown = true
@@ -418,6 +514,7 @@ final class PageView: NSView {
 
     override func magnify(with event: NSEvent) {
         if event.phase.contains(.began) { pinch = 0; pinchDone = false }
+        if model.isPlaying { model.pause(); pinchDone = true; return }
         if pinchDone || model.edit != nil { return }
         // Pinching out past the panel shows the whole page, and pinching in goes back to the panel.
         if model.canPeek, model.peeking || (port.zoom <= 1.001 && event.magnification < 0) {
@@ -432,6 +529,7 @@ final class PageView: NSView {
     /// Two-finger double tap: zoom to where you tapped, or back out.
     override func smartMagnify(with event: NSEvent) {
         if model.edit != nil { return }
+        if model.isPlaying { return model.pause() }
         if model.canPeek { return model.togglePeek() }
         if abs(port.zoom - 1) > 0.01 { model.setFit(model.fitMode) } else { zoom(2.2, at: convert(event.locationInWindow, from: nil)) }
     }
@@ -440,6 +538,7 @@ final class PageView: NSView {
 
     private func zoom(_ factor: CGFloat, at point: CGPoint) {
         guard model.comic != nil, model.edit == nil else { return }
+        model.pause()
         port.zoom(by: factor, at: point)
         movedSinceShown = true
         if port.focus == nil { model.zoomChanged(to: port.zoom) }   // a closer look at one panel is not remembered
@@ -491,6 +590,7 @@ final class PageView: NSView {
     override func mouseDown(with event: NSEvent) {
         text.deselect()
         takeKeys(); model.wakeControls()
+        if model.isPlaying { return model.pause() }
         if model.edit != nil { model.editing { $0.press(onPage(event), reach: reach) } }
     }
     override func mouseUp(with event: NSEvent) { if model.edit != nil { model.editing { $0.release() } } }
@@ -531,7 +631,9 @@ final class PageView: NSView {
         guard mods.isDisjoint(with: [.command, .control, .option]) else { return super.keyDown(with: event) }
         let shift = mods.contains(.shift)
         // Holding a key down stops at the end of a comic instead of running on into the next one.
-        if event.isARepeat, model.offer != nil { return }
+        if event.isARepeat, model.offer != nil || keyIsSpent { return }
+        keyIsSpent = false
+        if model.isPlaying, playKey(event) { return }
         if model.goToText != nil, typePageNumber(event) { return }
         if model.edit != nil, editKey(event) { return }
         if shift, let key = event.specialKey, [.leftArrow, .rightArrow, .upArrow, .downArrow].contains(key) {
@@ -564,6 +666,7 @@ final class PageView: NSView {
         case "t": if !event.isARepeat { model.stripVisible.toggle() }
         case "g": model.askForPage()
         case "p": if !event.isARepeat { model.togglePanelMode() }
+        case "c": if !event.isARepeat { model.togglePlay() }
         case "z": if !event.isARepeat { model.togglePeek() }
         case "e": if !event.isARepeat { model.toggleEdit() }
         case "d": if !event.isARepeat { model.toggleDouble() }
@@ -582,6 +685,18 @@ final class PageView: NSView {
         default: super.keyDown(with: event)
         }
     }
+
+    /// Any key pauses a playing comic and does nothing else, apart from the few that are useful while it plays.
+    private func playKey(_ event: NSEvent) -> Bool {
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "f", "t": return false
+        case ",", "<": model.changePace(faster: false)
+        case ".", ">": model.changePace(faster: true)
+        default: model.pause(); keyIsSpent = true   // held down, it must not go on to turn pages
+        }
+        return true
+    }
+    private var keyIsSpent = false
 
     /// While "Go to page" is open the number keys type a number instead of changing the fit.
     private func typePageNumber(_ event: NSEvent) -> Bool {
@@ -610,7 +725,7 @@ final class PageView: NSView {
         switch c {
         case "1"..."9": model.editing { $0.moveSelected(toPlace: Int(c)!) }
         case "[", "]": if let i = edit.selected { model.editing { $0.moveSelected(toPlace: i + 1 + (c == "]" ? 1 : -1)) } }
-        case "0", "+", "=", "-", "l", "p", "z", "d", "s", "r", "m", " ": break
+        case "0", "+", "=", "-", "l", "p", "z", "d", "s", "r", "m", "c", " ": break
         default: return false
         }
         return true

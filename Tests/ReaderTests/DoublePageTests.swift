@@ -192,7 +192,7 @@ extension PanelModeTests {
         }
         let mid = (size.height - 50) / 2, away = try await picture()
         send(.mouseEntered, size.width - 29, mid); let last = try await picture()
-        send(.mouseMoved, size.width * 0.425, mid); let dimmed = try await picture()
+        send(.mouseMoved, size.width * 0.451, mid); let dimmed = try await picture()
         send(.mouseMoved, size.width / 2, size.height - 2); let above = try await picture()
         send(.mouseMoved, size.width - 29, mid); let again = try await picture()
         send(.mouseExited, size.width / 2, size.height + 40); let after = try await picture()
@@ -206,6 +206,9 @@ extension PanelModeTests {
     @Test func controlsFitTheSmallestWindow() async throws {
         try await openPairs(panels: true); model.go(to: 3); try await wait("panels") { model.steps != nil }
         #expect(NSHostingView(rootView: ControlBar(model: model, compact: true)).fittingSize.width <= 500)
+        UserDefaults.standard.set(1.25, forKey: Prefs.cinemaPace); model.isPlaying = true   // the longest pace shows beside the button
+        #expect(NSHostingView(rootView: ControlBar(model: model, compact: true)).fittingSize.width <= 510)
+        UserDefaults.standard.removeObject(forKey: Prefs.cinemaPace); model.isPlaying = false
         for (w, help) in [(520, false), (900, false), (900, true)] {
             model.helpVisible = help; model.stripVisible = w == 900 && !help; model.wakeControls()
             let host = NSHostingView(rootView: ReaderView(model: model)), size = CGSize(width: w, height: 700)

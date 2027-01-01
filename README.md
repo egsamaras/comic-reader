@@ -7,6 +7,7 @@ A native macOS reader for `.cbz`, `.cbr`, `.cb7` and PDF comics that can take yo
 ![Panel mode: one panel fills the window and the rest of the page is dimmed](docs/panel-mode.png)
 
 - **Panel mode** (P) steps through the panels in reading order. Pages without clear panels are read in two halves, and covers are shown whole. Any page can be corrected by hand (E).
+- **Play** (C) and it reads itself: each panel stays as long as its lettering needs, the view drifts slowly across the picture, and the space around it glows in the picture's colours. Any key, click or swipe pauses; `,` and `.` set the pace.
 - **Trackpad first:** swipe to turn, pinch to zoom, two pages side by side (D), rotate (R).
 - **Right to left** (M), for manga: panels, facing pages, arrow keys, swipes and the page strip all follow. Remembered for each comic.
 - **A bar at the bottom** for the mouse: point at a button to see what it does and its key.
@@ -84,6 +85,8 @@ Whole real comics can be read through as a test. Use an optimised build, or dete
 
 **Pages without panels.** In panel mode, `CloseUp` cuts such a page into a top and a bottom half, so that its lettering is large enough to read. It cuts in a gutter where it can, shows a balloon on the cut in both halves, and leaves out blank margins. Covers, splash pages and drawings with little lettering stay whole, and so does any page the halves would not make at least a quarter bigger in the window: wide pages, pages turned on their side, narrow windows. "Whole Page" in the editor keeps a page whole; Settings turns the halves off.
 
+**Playing.** `Cinema` holds the arithmetic: how long a step stays (a moment for the picture, then about 170 words a minute), how the view moves, and the glow. A panel much longer than the window is shown larger and followed along its length; lettering that would leave the window is given its reading time before the view moves. `ReaderModel+Play` keeps the time and counts words with macOS's text recognition, on this page and the next two. The clock waits for a page that is still loading, and a window that cannot be seen stops playing. `PageView` moves one layer, `camera`, that holds the page, the dimming and the glow, so panel mode underneath is the same as ever. Reduce Motion in System Settings stops the drift.
+
 **Text.** `PageText` lays macOS's own text recognition over the page once it has been on screen for half a second.
 
 **What is saved.** Small JSON files in `~/Library/Application Support/ComicReader`, named after each comic's contents, so renaming or moving a comic loses nothing:
@@ -117,6 +120,7 @@ Their licences are inside the app. Everything else is part of macOS.
 - Panels of a comic that was scanned sideways may come in the wrong order, even once it is turned upright.
 - A drawing that runs across two separate page files is shown as two halves in panel mode.
 - The first use of double pages can take about 4 seconds on a large, tightly packed RAR.
+- The first time the app runs, macOS takes up to a minute to get text recognition ready. Until then every panel plays for the same time.
 - Text recognition makes occasional mistakes with hand lettering, and usually misses sound effects.
 - The Quick Look preview shows the cover only.
 

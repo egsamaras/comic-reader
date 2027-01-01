@@ -51,6 +51,10 @@ final class ReaderModel {
     var edit: PanelEdit?
     var editSource = EditSource.looking
 
+    // Cinema mode; the logic is in ReaderModel+Play.swift.
+    var isPlaying = false
+    @ObservationIgnored var playback = Playback()
+
     var pageCount: Int { comic?.pages.count ?? 0 }
     /// What is on screen: the current page, and in double-page mode the one beside it. Panels are always edited one page at a time.
     var sheet: Sheet { double && edit == nil ? pairs?.sheet(with: page) ?? Sheet(page) : single(page) }
@@ -102,6 +106,7 @@ final class ReaderModel {
 
     func open(_ scope: FileScope) { open(scope.url, scope: scope) }
     func open(_ url: URL, landing: Landing = .resume, scope: FileScope? = nil) {
+        pause()
         saveNow()
         opening += 1
         let ticket = opening, store = store, panelStores = panelStores, detect = detect
