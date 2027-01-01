@@ -2,12 +2,13 @@
 
 # Comic Reader
 
-A native macOS reader for `.cbz`, `.cbr`, `.cb7` and PDF comics that can take you through a page panel by panel. It finds the panels itself, on your Mac; nothing is sent anywhere. There is no library: open comics from Finder.
+A native macOS reader for `.cbz`, `.cbr`, `.cb7` and PDF comics that can take you through a page panel by panel. It finds the panels itself, on your Mac; nothing is sent anywhere.
 
 ![Panel mode: one panel fills the window and the rest of the page is dimmed](docs/panel-mode.png)
 
 - **Panel mode** (P) steps through the panels in reading order. Pages without clear panels are read in two halves, and covers are shown whole. Any page can be corrected by hand (E).
 - **Play** (C) and it reads itself: each panel stays as long as its lettering needs, the view drifts slowly across the picture, and the space around it glows in the picture's colours. Any key, click or swipe pauses; `,` and `.` set the pace.
+- **Bookshelf** (B): the covers of every comic in the folders you choose, how far you are in each, and the ones you are in the middle of first. Files stay where they are.
 - **Trackpad first:** swipe to turn, pinch to zoom, two pages side by side (D), rotate (R).
 - **Right to left** (M), for manga: panels, facing pages, arrow keys, swipes and the page strip all follow. Remembered for each comic.
 - **A bar at the bottom** for the mouse: point at a button to see what it does and its key.
@@ -87,6 +88,8 @@ Whole real comics can be read through as a test. Use an optimised build, or dete
 
 **Playing.** `Cinema` holds the arithmetic: how long a step stays (a moment for the picture, then about 170 words a minute), how the view moves, and the glow. A panel much longer than the window is shown larger and followed along its length; lettering that would leave the window is given its reading time before the view moves. `ReaderModel+Play` keeps the time and counts words with macOS's text recognition, on this page and the next two. The clock waits for a page that is still loading, and a window that cannot be seen stops playing. `PageView` moves one layer, `camera`, that holds the page, the dimming and the glow, so panel mode underneath is the same as ever. Reduce Motion in System Settings stops the drift.
 
+**Bookshelf.** `ShelfScan` lists the comics in the chosen folders by name alone; a file is opened once, for its cover and page count, which `ShelfStore` keeps until the file changes or leaves the shelf. Files that are only in iCloud are not opened, as that would download them. `Shelf` joins this to the saved reading places and `ShelfView` shows it. The folders are read again each time the shelf is shown or the app comes to the front.
+
 **Text.** `PageText` lays macOS's own text recognition over the page once it has been on screen for half a second.
 
 **What is saved.** Small JSON files in `~/Library/Application Support/ComicReader`, named after each comic's contents, so renaming or moving a comic loses nothing:
@@ -95,7 +98,7 @@ Whole real comics can be read through as a test. Use an optimised build, or dete
 |---|---|---|
 | `comics` | Page, fit, zoom, modes, rotation, reading direction | Loses your place |
 | `corrections` | Panels you drew or changed | No, it cannot be worked out again |
-| `panels`, `sizes` | Detected panels, page sizes | Yes |
+| `panels`, `sizes`, `covers` | Detected panels, page sizes, small covers for the bookshelf | Yes |
 
 Comic files are only ever read.
 

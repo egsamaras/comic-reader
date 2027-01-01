@@ -9,9 +9,9 @@ struct ReaderView: View {
             reading
             if model.edit != nil { EditBar(model: model) }
             // Below the page, not over it: the page refits to the space left.
-            if model.comic != nil, model.stripVisible { PageStrip(model: model) }
+            if model.comic != nil, model.stripVisible, !model.shelf.isVisible { PageStrip(model: model) }
         }
-        .navigationTitle(model.comic?.title ?? Prefs.appName)
+        .navigationTitle(model.shelf.isVisible ? "Bookshelf" : model.comic?.title ?? Prefs.appName)
         .preferredColorScheme(.dark)
         .frame(minWidth: 520, minHeight: 400)
     }
@@ -19,14 +19,15 @@ struct ReaderView: View {
     private var reading: some View {
         ZStack {
             PageSurface(model: model)
-            if model.comic == nil, !model.isOpening, model.message == nil { welcome }
+            if model.shelf.isVisible { ShelfView(model: model) }
+            else if model.comic == nil, !model.isOpening, model.message == nil { welcome }
             if let m = model.message { card { Text(m).multilineTextAlignment(.center); Button("OK") { _ = model.dismiss() } } }
             if let offer = model.offer { OfferCard(model: model, offer: offer) }
             if let typed = model.goToText { GoToCard(typed: typed, count: model.pageCount) }
             if model.helpVisible { HelpCard(rightToLeft: model.rightToLeft) }
         }
         .overlay(alignment: .bottom) {
-            if model.comic != nil, model.edit == nil, !model.helpVisible {   // the list of keys needs the room
+            if model.comic != nil, model.edit == nil, !model.helpVisible, !model.shelf.isVisible {   // the list of keys needs the room
                 ZStack { if model.controlsVisible { ViewThatFits(in: .horizontal) { ControlBar(model: model); ControlBar(model: model, compact: true) }.transition(.opacity) } }
                     .padding(.bottom, 14)
                     .animation(.easeOut(duration: 0.25), value: model.controlsVisible)
@@ -37,7 +38,7 @@ struct ReaderView: View {
     private var welcome: some View {
         VStack(spacing: 8) {
             Text("Drop a comic here").font(.title2)
-            Text("or press ⌘O").foregroundStyle(.secondary)
+            Text("or press ⌘O, or B for the bookshelf").foregroundStyle(.secondary)
         }.allowsHitTesting(false)
     }
 }
@@ -95,6 +96,8 @@ struct ControlBar: View {
             if model.double { button("arrow.left.arrow.right", "Shift the pairs by one page (S)") { model.shiftPairs() } }
             button("viewfinder", "Panel mode (P)") { model.togglePanelMode() }.foregroundStyle(model.panelMode ? Color.accentColor : .primary)
             button("pencil", "Edit panels (E)") { model.toggleEdit() }
+            // While playing, a narrow bar has the pace in this place.
+            if !compact || !model.isPlaying { button("books.vertical", "Bookshelf (B)") { model.showShelf() } }
             button("rectangle.split.3x1", "Page strip (T)") { model.stripVisible.toggle() }
             button("arrow.up.left.and.arrow.down.right", "Full screen (F)") { NSApp.keyWindow?.toggleFullScreen(nil) }
         }
@@ -299,6 +302,7 @@ private struct HelpCard: View {
     private var rows: [(String, String)] { [
         (rightToLeft ? "←  →" : "→  ←", "Next, previous page (also swipe sideways)"), ("Space  ⇧Space", "Scroll down or up, then turn the page"),
         ("Home  End", "First, last page (fn ← and fn → on a MacBook)"), ("G", "Go to page"),
+        ("B", "Bookshelf, and back to the comic (there: arrows, then Return)"),
         ("P", "Panel mode: \(rightToLeft ? "← →" : "→ ←") then step through panels (fn ↑ ↓ still turn pages)"), ("Z", "In panel mode, whole page and back (also pinch out and in)"), ("E", "Edit this page's panels"),
         ("C", "Play; any key, click or swipe pauses"), (",  .", "While playing, slower and faster"),
         ("D", "Two pages side by side"), ("S", "Shift the pairs by one page, when the wrong pages face each other"),

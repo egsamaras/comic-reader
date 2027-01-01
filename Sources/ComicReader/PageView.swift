@@ -116,7 +116,7 @@ final class PageView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true); change(); CATransaction.commit()
     }
 
-    private func place(animated: Bool = false) {
+    func place(animated: Bool = false) {
         let hole = holePath, glowing = model.isPlaying ? holeForGlow : hole
         let frames = frames
         let moves = zip(leaves, frames).contains { !Leaf.isPut($0.page, over: $1, sheet.rotation) } || dim.path != hole || glowHole.path != glowing
@@ -135,7 +135,7 @@ final class PageView: NSView {
             dim.path = hole
             dim.opacity = Float(min(max(UserDefaults.standard.double(forKey: Prefs.panelDim), 0), 1))
         }
-        text.place(model.edit == nil && !model.isPlaying ? frames : [.zero, .zero])   // out of the way of the mouse while panels are edited or playing
+        text.place(model.edit == nil && !model.isPlaying && !model.shelf.isVisible ? frames : [.zero, .zero])   // out of the way of the mouse while panels are edited or playing, or behind the shelf
         moveLoupe()
         editChanged()
     }
@@ -583,6 +583,7 @@ final class PageView: NSView {
     }
     /// The mouse belongs to the text only right on top of it.
     override func hitTest(_ point: NSPoint) -> NSView? {
+        if model.shelf.isVisible { return nil }   // clicks and swipes are for the shelf, not for the comic behind it
         let hit = super.hitTest(point)
         guard let hit, hit !== self, text.overlays.contains(where: { hit.isDescendant(of: $0) }) else { return hit }
         return model.edit == nil && !loupeOn && text.isText(at: convert(point, from: superview)) ? hit : self
@@ -620,7 +621,7 @@ final class PageView: NSView {
     }
 
     func hidePointerIfReading() {
-        guard let window, window.styleMask.contains(.fullScreen), window.isKeyWindow, !loupeOn else { return }
+        guard let window, window.styleMask.contains(.fullScreen), window.isKeyWindow, !loupeOn, !model.shelf.isVisible else { return }
         NSCursor.setHiddenUntilMouseMoves(true)
     }
 
@@ -633,6 +634,7 @@ final class PageView: NSView {
         // Holding a key down stops at the end of a comic instead of running on into the next one.
         if event.isARepeat, model.offer != nil || keyIsSpent { return }
         keyIsSpent = false
+        if model.shelf.isVisible { if !shelfKey(event) { super.keyDown(with: event) }; return }
         if model.isPlaying, playKey(event) { return }
         if model.goToText != nil, typePageNumber(event) { return }
         if model.edit != nil, editKey(event) { return }
@@ -667,6 +669,7 @@ final class PageView: NSView {
         case "g": model.askForPage()
         case "p": if !event.isARepeat { model.togglePanelMode() }
         case "c": if !event.isARepeat { model.togglePlay() }
+        case "b": if !event.isARepeat { model.showShelf() }
         case "z": if !event.isARepeat { model.togglePeek() }
         case "e": if !event.isARepeat { model.toggleEdit() }
         case "d": if !event.isARepeat { model.toggleDouble() }
@@ -684,6 +687,31 @@ final class PageView: NSView {
         case "4": model.setFit(.actual)
         default: super.keyDown(with: event)
         }
+    }
+
+    /// While the bookshelf is in front, no key reaches the comic behind it.
+    private func shelfKey(_ event: NSEvent) -> Bool {
+        let shelf = model.shelf
+        func open() { if let c = shelf.selected.flatMap(shelf.comic) { keyIsSpent = true; model.openFromShelf(c) } }
+        switch event.specialKey {
+        case .rightArrow: shelf.select(.right); return true
+        case .leftArrow: shelf.select(.left); return true
+        case .upArrow: shelf.select(.up); return true
+        case .downArrow: shelf.select(.down); return true
+        case .carriageReturn, .enter: if model.message != nil { model.message = nil } else { open() }; return true
+        default: break
+        }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case " ": open()
+        case "b": model.closeShelf()
+        case "\u{1b}":
+            if model.message != nil { model.message = nil } else if model.helpVisible { model.helpVisible = false }
+            else if model.comic != nil { model.closeShelf() } else if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
+        case "f": if !event.isARepeat { window?.toggleFullScreen(nil) }
+        case "?", "/": model.helpVisible.toggle()
+        default: return false
+        }
+        return true
     }
 
     /// Any key pauses a playing comic and does nothing else, apart from the few that are useful while it plays.
@@ -725,7 +753,7 @@ final class PageView: NSView {
         switch c {
         case "1"..."9": model.editing { $0.moveSelected(toPlace: Int(c)!) }
         case "[", "]": if let i = edit.selected { model.editing { $0.moveSelected(toPlace: i + 1 + (c == "]" ? 1 : -1)) } }
-        case "0", "+", "=", "-", "l", "p", "z", "d", "s", "r", "m", "c", " ": break
+        case "0", "+", "=", "-", "l", "p", "z", "d", "s", "r", "m", "c", "b", " ": break
         default: return false
         }
         return true
@@ -755,7 +783,7 @@ final class PageView: NSView {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropped(sender) == nil ? [] : .copy }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let url = dropped(sender) else { return false }
-        model.open(url)
+        if model.shelf.isVisible { _ = model.droppedOnShelf([url]) } else { model.open(url) }
         window?.makeKeyAndOrderFront(nil); NSApp.activate()
         return true
     }

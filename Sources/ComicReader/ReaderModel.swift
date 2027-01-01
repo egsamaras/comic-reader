@@ -18,6 +18,8 @@ final class ReaderModel {
     private(set) var fitMode = FitMode.page
     private(set) var isOpening = false
     private(set) var recents: RecentList
+    /// The screen of covers; the logic is in Shelf.swift.
+    let shelf: Shelf
     var message: String?
     var stripVisible = false
     var helpVisible = false
@@ -93,6 +95,7 @@ final class ReaderModel {
 
     init(store: ProgressStore = ProgressStore(), panelStores: PanelStores? = nil, detect: @escaping PanelFinder.Detect = { try PanelDetector.shared.detect($0) }) {
         self.store = store
+        shelf = Shelf(progress: store)
         self.detect = detect
         self.panelStores = panelStores ?? PanelStores { e in
             Task { @MainActor in ReaderModel.shared.message = "Your panel corrections could not be saved.\n\(e.localizedDescription)" }
@@ -102,7 +105,8 @@ final class ReaderModel {
 
     // MARK: Opening
 
-    enum Landing { case resume, continueForwards, lastPage }
+    /// From the shelf a finished comic starts again.
+    enum Landing { case resume, fromShelf, firstPage, continueForwards, lastPage }
 
     func open(_ scope: FileScope) { open(scope.url, scope: scope) }
     func open(_ url: URL, landing: Landing = .resume, scope: FileScope? = nil) {
@@ -141,7 +145,7 @@ final class ReaderModel {
         shifted = Set(record?.shifted ?? [])
         if let record { rotation = record.rotation ?? .none }   // a comic not read before stays turned the way the last one was
         // So does the reading direction for the next comic in a folder, which is most likely the next volume.
-        rightToLeft = record.map { $0.rightToLeft ?? false } ?? (landing == .resume ? Prefs.newDirection.choose(rightToLeft) : rightToLeft)
+        rightToLeft = record.map { $0.rightToLeft ?? false } ?? ([.resume, .fromShelf, .firstPage].contains(landing) ? Prefs.newDirection.choose(rightToLeft) : rightToLeft)
         finder.rightToLeft = rightToLeft
         measuring = false
         pairs = sizes.map { pair($0, of: c) }
@@ -149,9 +153,11 @@ final class ReaderModel {
         let saved = record?.resolvePage(in: c.pages.map(\.name)) ?? 0
         page = switch landing {
         case .resume: saved
-        case .continueForwards: record?.isFinished == true ? 0 : saved   // a finished comic starts again
+        case .firstPage: 0
+        case .continueForwards, .fromShelf: record?.isFinished == true ? 0 : saved   // a finished comic starts again
         case .lastPage: c.pages.count - 1
         }
+        shelf.isVisible = false
         self.loader = loader; self.finder = finder
         thumbnails = ThumbnailLoader(comic: c)
         edit = nil; steps = nil; closeUp = false; step = .whole
@@ -175,7 +181,7 @@ final class ReaderModel {
     }
 
     func reopenLast() {
-        if let found = recents.items.first.flatMap(RecentList.locate) { open(found) }
+        if let found = recents.items.first.flatMap(RecentList.locate) { open(found) } else if !shelf.folders.items.isEmpty { showShelf() }
     }
 
     func openRecent(_ item: RecentList.Item) {

@@ -19,9 +19,13 @@ public final class FileScope: Sendable {
     }
 }
 
-/// Folders the reader has allowed the sandboxed app to look in, so that it can offer the next comic. Newest first.
+/// Folders the reader has chosen, newest first: those on the bookshelf, and those the sandboxed app may look in for the next comic.
 public struct AllowedFolders: Codable, Equatable, Sendable {
-    public struct Item: Codable, Equatable, Sendable { public var path: String; var bookmark: Data }
+    public struct Item: Codable, Hashable, Sendable {
+        public var path: String
+        var bookmark: Data
+        public var name: String { (path as NSString).lastPathComponent }
+    }
     public private(set) var items: [Item] = []
     static let limit = 30
 
@@ -33,6 +37,9 @@ public struct AllowedFolders: Codable, Equatable, Sendable {
         items.insert(Item(path: folder.path, bookmark: b), at: 0)
         items = Array(items.prefix(Self.limit))
     }
+    public mutating func remove(_ item: Item) { items.removeAll { $0.path == item.path } }
+    /// Where a folder is now, which may not be where it was, or nil if it is gone.
+    public static func locate(_ item: Item) -> FileScope? { FileScope.resolve(item.bookmark) }
     /// Permission for a folder, or for one it is inside.
     public func scope(for folder: URL) -> FileScope? {
         let path = folder.path

@@ -42,11 +42,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { ReaderModel.shared.saveNow() }
+    /// Comics may have been added in Finder meanwhile.
+    func applicationDidBecomeActive(_ notification: Notification) { if ReaderModel.shared.shelf.isVisible { ReaderModel.shared.shelf.refresh() } }
     func applicationDidResignActive(_ notification: Notification) { ReaderModel.shared.saveNow() }
 }
 
 struct ReaderCommands: Commands {
     let model: ReaderModel
+    /// Nothing to act on: no comic, or the bookshelf is in front of it.
+    private var away: Bool { model.comic == nil || model.shelf.isVisible }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -56,23 +60,27 @@ struct ReaderCommands: Commands {
                 Divider()
                 Button("Clear Menu") { model.clearRecents() }.disabled(model.recents.items.isEmpty)
             }
+            Divider()
+            Button("Add Folder to Bookshelf…") { model.showShelf(); model.chooseShelfFolder() }
         }
         CommandGroup(replacing: .undoRedo) {
             Button("Undo Panel Change") { model.editing { $0.undo() } }.keyboardShortcut("z").disabled(model.edit?.canUndo != true)
             Button("Redo Panel Change") { model.editing { $0.redo() } }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(model.edit?.canRedo != true)
         }
         CommandGroup(replacing: .sidebar) {
+            Toggle("Bookshelf", isOn: Binding(get: { model.shelf.isVisible }, set: { _ in model.toggleShelf() })).keyboardShortcut("b").disabled(model.shelf.isVisible && model.comic == nil)
+            Divider()
             ForEach(Array(FitMode.allCases.enumerated()), id: \.element) { i, mode in
                 Toggle(mode.title, isOn: Binding(get: { model.fitMode == mode }, set: { _ in model.setFit(mode) }))
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }
             Divider()
-            Toggle("Two Pages", isOn: Binding(get: { model.double }, set: { _ in model.toggleDouble() })).keyboardShortcut("d").disabled(model.comic == nil || model.edit != nil)
+            Toggle("Two Pages", isOn: Binding(get: { model.double }, set: { _ in model.toggleDouble() })).keyboardShortcut("d").disabled(away || model.edit != nil)
             Button("Shift Pairs by One Page") { model.shiftPairs() }.disabled(!model.double || model.pairs == nil || model.edit != nil)
-            Toggle("Read Right to Left", isOn: Binding(get: { model.rightToLeft }, set: { _ in model.toggleDirection() })).disabled(model.comic == nil || model.edit != nil)
+            Toggle("Read Right to Left", isOn: Binding(get: { model.rightToLeft }, set: { _ in model.toggleDirection() })).disabled(away || model.edit != nil)
             Divider()
-            Button("Rotate Left") { model.rotate(-1) }.keyboardShortcut("l").disabled(model.comic == nil || model.edit != nil)
-            Button("Rotate Right") { model.rotate(1) }.keyboardShortcut("r").disabled(model.comic == nil || model.edit != nil)
+            Button("Rotate Left") { model.rotate(-1) }.keyboardShortcut("l").disabled(away || model.edit != nil)
+            Button("Rotate Right") { model.rotate(1) }.keyboardShortcut("r").disabled(away || model.edit != nil)
             Divider()
             Button("Zoom In") { model.zoomStep(in: true) }.keyboardShortcut("+")
             Button("Zoom Out") { model.zoomStep(in: false) }.keyboardShortcut("-")
@@ -92,7 +100,7 @@ struct ReaderCommands: Commands {
                 Button("Play Slower") { model.changePace(faster: false) }
                 Divider()
                 Button(model.edit == nil ? "Edit Panels" : "Finish Editing") { model.toggleEdit() }.keyboardShortcut("e")
-            }.disabled(model.comic == nil)
+            }.disabled(away)
         }
         CommandMenu("Go") {
             Group {
@@ -104,7 +112,7 @@ struct ReaderCommands: Commands {
                 Divider()
                 Button("Next Comic in Folder") { model.offerNeighbour(1) }.keyboardShortcut("]")
                 Button("Previous Comic in Folder") { model.offerNeighbour(-1) }.keyboardShortcut("[")
-            }.disabled(model.comic == nil)
+            }.disabled(away)
         }
         CommandGroup(replacing: .help) {
             Button("Keyboard and Trackpad") { model.helpVisible.toggle() }.keyboardShortcut("/")

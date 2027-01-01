@@ -14,6 +14,7 @@ enum Prefs {
     /// "Comic Reader", or the name it has in the App Store.
     static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Comic Reader"
     static let folders = "allowedFolders"
+    static let shelfFolders = isTestRun ? "shelfFoldersTest" : "shelfFolders"
     static let recents = isTestRun ? "recentComicsTest" : "recentComics"
     static let swipeAnimation = "swipeAnimation", swipeSensitivity = "swipeSensitivity", scrollSpeed = "scrollSpeed",
                panelAnimation = "panelAnimation", panelDim = "panelDim", panelWholeFirst = "panelWholeFirst", closeUp = "closeUpWithoutPanels",

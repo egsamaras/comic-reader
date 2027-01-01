@@ -192,7 +192,7 @@ extension PanelModeTests {
         }
         let mid = (size.height - 50) / 2, away = try await picture()
         send(.mouseEntered, size.width - 29, mid); let last = try await picture()
-        send(.mouseMoved, size.width * 0.451, mid); let dimmed = try await picture()
+        send(.mouseMoved, size.width * 0.431, mid); let dimmed = try await picture()
         send(.mouseMoved, size.width / 2, size.height - 2); let above = try await picture()
         send(.mouseMoved, size.width - 29, mid); let again = try await picture()
         send(.mouseExited, size.width / 2, size.height + 40); let after = try await picture()

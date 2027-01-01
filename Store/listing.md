@@ -9,7 +9,7 @@ Text to paste into App Store Connect. Limits are Apple's.
 **Category:** Entertainment. Second category: Books.
 
 **Promotional text** (170):
-Read comics on your Mac page by page or panel by panel, with a trackpad that does what you expect. No account, no library to set up, and nothing leaves your Mac.
+Read comics on your Mac page by page or panel by panel, with a trackpad that does what you expect. No account, nothing to import, and nothing leaves your Mac.
 
 **Keywords** (100):
 cbz,cbr,cb7,manga,viewer,panel,graphic novel,rar,zip,pdf,bande dessinée,guided,webcomic
@@ -31,6 +31,7 @@ THE WAY YOU READ
 • A magnifier for small lettering
 • Select and copy the text on a page
 • A strip of small pages to jump around in
+• A bookshelf with the covers of the comics in the folders you choose, and how far you are in each
 • The next comic in the folder, ready when you finish this one
 • Thumbnails and previews of comics in Finder
 
