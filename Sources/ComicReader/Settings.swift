@@ -18,10 +18,10 @@ enum Prefs {
     static let recents = isTestRun ? "recentComicsTest" : "recentComics"
     static let swipeAnimation = "swipeAnimation", swipeSensitivity = "swipeSensitivity", scrollSpeed = "scrollSpeed",
                panelAnimation = "panelAnimation", panelDim = "panelDim", panelWholeFirst = "panelWholeFirst", closeUp = "closeUpWithoutPanels",
-               fit = "newComicFit", pages = "newComicPages", panels = "newComicPanels", cinemaPace = "cinemaPace", cinemaDrift = "cinemaDrift", direction = "newComicDirection", background = "background", selectText = "selectText"
+               fit = "newComicFit", pages = "newComicPages", panels = "newComicPanels", cinemaPace = "cinemaPace", cinemaDrift = "cinemaDrift", direction = "newComicDirection", background = "background", selectText = "selectText", enlarge = "enlargeBalloons"
     static let defaults: [String: any Sendable] = [
         swipeAnimation: true, swipeSensitivity: 1.0, scrollSpeed: 1.0, panelAnimation: true, panelDim: 0.6, panelWholeFirst: false, closeUp: true, cinemaPace: 1.0, cinemaDrift: true,
-        fit: FitMode.page.rawValue, pages: NewComic.asLast.rawValue, panels: NewComic.asLast.rawValue, direction: NewComic.off.rawValue, background: "141414", selectText: true,
+        fit: FitMode.page.rawValue, pages: NewComic.asLast.rawValue, panels: NewComic.asLast.rawValue, direction: NewComic.off.rawValue, background: "141414", selectText: true, enlarge: true,
     ]
     static func register() { UserDefaults.standard.register(defaults: defaults) }
     static func reset() { defaults.keys.forEach(UserDefaults.standard.removeObject) }
@@ -65,6 +65,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.direction) private var direction = NewComic.off
     @AppStorage(Prefs.background) private var background = "141414"
     @AppStorage(Prefs.selectText) private var selectText = true
+    @AppStorage(Prefs.enlarge) private var enlarge = true
     @AppStorage(Prefs.swipeAnimation) private var animate = true
     @AppStorage(Prefs.swipeSensitivity) private var swipe = 1.0
     @AppStorage(Prefs.scrollSpeed) private var scroll = 1.0
@@ -99,6 +100,7 @@ struct SettingsView: View {
         } header: { Text("Comics you have not read before") } footer: { Text("Every other comic opens the way you left it.").foregroundStyle(.secondary) }
         Section("Page") {
             ColorPicker("Background", selection: Binding(get: { Color(nsColor: Prefs.colour(background)) }, set: { background = Prefs.hex(NSColor($0)) }), supportsOpacity: false)
+            Toggle("Enlarge a speech balloon or caption when you click it", isOn: $enlarge)
             Toggle("Select and copy text on the page", isOn: $selectText)
         }
         Section("Trackpad") {

@@ -29,6 +29,7 @@ THE WAY YOU READ
 • Fit the page, the height or the width, or see it at actual size
 • Rotate pages, and they stay rotated
 • A magnifier for small lettering
+• Click a speech balloon to enlarge it
 • Select and copy the text on a page
 • A strip of small pages to jump around in
 • A bookshelf with the covers of the comics in the folders you choose, and how far you are in each

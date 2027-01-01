@@ -14,6 +14,8 @@ extension ReaderModel {
         var words: [Int: PageWords?] = [:]
         var wordsFor: (comic: String, rotation: Rotation)?
         var isReadingWords = false
+        /// Pages being read for something other than playing.
+        var readings: [Int: Task<PageWords?, Never>] = [:]
         var ticker: Task<Void, Never>?
         var awake: NSObjectProtocol?
     }
@@ -96,7 +98,7 @@ extension ReaderModel {
     /// Reads the lettering of this page and the next two, one at a time.
     private func readWords() {
         guard let comic, let loader else { return }
-        if playback.wordsFor?.comic != comic.key || playback.wordsFor?.rotation != rotation { playback.words = [:]; playback.wordsFor = (comic.key, rotation) }
+        forgetOldWords(comic.key)
         guard !playback.isReadingWords else { return }
         for n in page..<min(page + 3, pageCount) where playback.words[n] == nil {
             guard let image = loader.page(n)?.image else { continue }
@@ -108,6 +110,22 @@ extension ReaderModel {
             }
             return
         }
+    }
+    private func forgetOldWords(_ key: String) {
+        if playback.wordsFor?.comic != key || playback.wordsFor?.rotation != rotation { playback.words = [:]; playback.readings = [:]; playback.wordsFor = (key, rotation) }
+    }
+    /// The lettering of one page, read now if it has not been yet, or if that failed.
+    func lettering(on n: Int) async -> PageWords? {
+        guard let comic else { return nil }
+        forgetOldWords(comic.key)
+        if let known = playback.words[n], let known { return known }
+        if let reading = playback.readings[n] { return await reading.value }
+        guard let image = loader?.page(n)?.image else { return nil }
+        let rotation = rotation, reading = Task.detached(priority: .userInitiated) { await Lettering.read(image, rotation) }
+        playback.readings[n] = reading
+        let found = await reading.value
+        if playback.wordsFor?.comic == comic.key, playback.wordsFor?.rotation == rotation { playback.words[n] = .some(found); playback.readings[n] = nil }
+        return found
     }
     private func wordsFound(_ w: PageWords?, on n: Int, _ key: String, _ r: Rotation) {
         playback.isReadingWords = false
@@ -128,6 +146,33 @@ enum Lettering {
             let b = o.boundingBox.cgRect   // measured from the bottom of the page
             return .init(place: CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), words: PageWords.words(in: text))
         })
+    }
+
+    /// The balloon or caption at a point. Small lettering is often missed when a whole page is read, so if nothing good is found
+    /// the part round the point is read again, larger. `lines` and `point` are as in the file (0...1, y down).
+    static func balloon(at point: CGPoint, in image: CGImage, lines: [CGRect], _ r: Rotation) async -> Balloon? {
+        let first = Balloon.find(in: image, at: point, lines: lines)
+        if let first, first.hasOutline { return first }
+        let more = await read(near: point, in: image, r).filter { l in
+            !lines.contains { let s = $0.intersection(l); return !s.isNull && s.width * s.height > 0.3 * min(l.width * l.height, $0.width * $0.height) }
+        }
+        guard !more.isEmpty, let second = Balloon.find(in: image, at: point, lines: lines + more) else { return first }
+        return second.hasOutline || first == nil ? second : first
+    }
+
+    private static func read(near p: CGPoint, in image: CGImage, _ r: Rotation) async -> [CGRect] {
+        let w = CGFloat(image.width), h = CGFloat(image.height), side = 0.2 * max(w, h)
+        let part = CGRect(x: p.x * w - side, y: p.y * h - side, width: 2 * side, height: 2 * side).intersection(CGRect(x: 0, y: 0, width: w, height: h)).integral
+        let k = min(max(1400 / max(part.width, part.height, 1), 1), 3)
+        guard part.width > 20, part.height > 20, let cut = image.cropping(to: part), let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let c = CGContext(data: nil, width: Int(part.width * k), height: Int(part.height * k), bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return [] }
+        c.interpolationQuality = .high
+        c.draw(cut, in: CGRect(x: 0, y: 0, width: c.width, height: c.height))
+        guard let larger = c.makeImage(), let words = await read(larger, r) else { return [] }
+        return words.lines.map {
+            let b = r.undone.apply($0.place)
+            return CGRect(x: (part.minX + b.minX * part.width) / w, y: (part.minY + b.minY * part.height) / h, width: b.width * part.width / w, height: b.height * part.height / h)
+        }
     }
 
     /// The first time an app reads text, macOS takes up to a minute to get ready; afterwards a page takes a fraction of a second.

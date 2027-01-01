@@ -39,7 +39,7 @@ final class PageView: NSView {
     /// The pages of the sheet on screen; the second is empty unless that is a pair.
     private let leaves = [Leaf(), Leaf()], pages = CALayer(), loupe = CALayer()
     private var sheet = Sheet(0)
-    let text = PageText()
+    let text = PageText(), enlarger = Enlarger()
     private var shown: (comic: ObjectIdentifier, pages: [Int])?
     private var landing = Viewport.Edge.top
     private var swipe = SwipeTracker()
@@ -67,7 +67,7 @@ final class PageView: NSView {
         glow.addSublayer(glowPicture)
         [pages, dim, glow].forEach(camera.addSublayer)
         stage.addSublayer(camera)
-        ([stage, editor] + leaves.map(\.notice) + [loupe]).forEach(root.addSublayer)
+        ([stage, editor] + leaves.map(\.notice) + [enlarger.layer, enlarger.note, loupe]).forEach(root.addSublayer)
         text.overlays.forEach(addSubview)
         paintBackground()
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: UserDefaults.didChangeNotification, object: nil)
@@ -92,6 +92,7 @@ final class PageView: NSView {
         window.acceptsMouseMovedEvents = true
         DispatchQueue.main.async { self.takeKeys() }
         backingChanged()
+        watchClicksOnText()
     }
 
     // MARK: Layout
@@ -99,7 +100,7 @@ final class PageView: NSView {
     private func backingChanged() {
         let b = window?.backingScaleFactor ?? 2
         port.backing = b
-        ([loupe] + leaves.flatMap { [$0.page, $0.loupe, $0.notice] }).forEach { $0.contentsScale = b }
+        ([loupe, enlarger.note] + leaves.flatMap { [$0.page, $0.loupe, $0.notice] }).forEach { $0.contentsScale = b }
     }
     override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); backingChanged(); place(); request() }
 
@@ -138,6 +139,7 @@ final class PageView: NSView {
         text.place(model.edit == nil && !model.isPlaying && !model.shelf.isVisible ? frames : [.zero, .zero])   // out of the way of the mouse while panels are edited or playing, or behind the shelf
         moveLoupe()
         editChanged()
+        if let s = enlarger.spot, !isCurrent(s) { enlarger.close(animated: false) }
     }
 
     private func paintBackground() {
@@ -479,6 +481,7 @@ final class PageView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         guard model.comic != nil else { return }
+        if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { enlarger.close(animated: false) }
         // The swipe that stops a playing comic does nothing else, all the way to its end.
         if model.isPlaying {
             if abs(event.scrollingDeltaX) + abs(event.scrollingDeltaY) > 1 { model.pause(); isSpent = !event.phase.isEmpty }
@@ -554,6 +557,7 @@ final class PageView: NSView {
     private func setLoupe(_ on: Bool) {
         guard on != loupeOn, !on || model.edit == nil, !on || hasPicture else { return }
         loupeOn = on
+        if on { enlarger.close() }
         quietly { loupe.isHidden = !on }
         if on { moveLoupe(); request(); NSCursor.crosshair.set() } else { requestSoon(); NSCursor.arrow.set() }
     }
@@ -578,23 +582,93 @@ final class PageView: NSView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
     override func mouseMoved(with event: NSEvent) {
-        model.wakeControls(); moveLoupe()
+        model.wakeControls(); moveLoupe(); readAhead()
         if let edit = model.edit { cursor(for: edit.grip(at: onPage(event), reach: reach)).set() }
     }
     /// The mouse belongs to the text only right on top of it.
     override func hitTest(_ point: NSPoint) -> NSView? {
         if model.shelf.isVisible { return nil }   // clicks and swipes are for the shelf, not for the comic behind it
         let hit = super.hitTest(point)
+        if hit != nil, enlarger.isShown { return self }
         guard let hit, hit !== self, text.overlays.contains(where: { hit.isDescendant(of: $0) }) else { return hit }
         return model.edit == nil && !loupeOn && text.isText(at: convert(point, from: superview)) ? hit : self
     }
     override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil), hadSelection = text.hasSelection
+        // A click puts an enlarged balloon back. Beside it, the same click can enlarge another.
+        press = event.clickCount == 1 && !hadSelection && !model.isPlaying && enlarger.place?.contains(p) != true ? p : nil
+        enlarger.close()
         text.deselect()
         takeKeys(); model.wakeControls()
         if model.isPlaying { return model.pause() }
         if model.edit != nil { model.editing { $0.press(onPage(event), reach: reach) } }
     }
-    override func mouseUp(with event: NSEvent) { if model.edit != nil { model.editing { $0.release() } } }
+    override func mouseUp(with event: NSEvent) {
+        if model.edit != nil { return model.editing { $0.release() } }
+        if let p = press, isClick(from: p, event) { enlarge(at: p) }
+        press = nil
+    }
+
+    // MARK: Enlarging a balloon
+
+    /// Where the mouse went down, while that may still turn out to be a click.
+    private var press: CGPoint?
+    private func isClick(from p: CGPoint, _ event: NSEvent) -> Bool {
+        let q = convert(event.locationInWindow, from: nil)
+        return hypot(q.x - p.x, q.y - p.y) < 4
+    }
+    private var canEnlarge: Bool {
+        Enlarger.isOn && model.comic != nil && !model.isPlaying && model.edit == nil && model.offer == nil && model.goToText == nil && !model.helpVisible && model.message == nil && !model.shelf.isVisible && !loupeOn
+    }
+
+    /// Enlarges the balloon or caption at a point of the view, if there is one.
+    func enlarge(at p: CGPoint) {
+        let frames = frames
+        guard canEnlarge, let comic = model.comic, let i = sheet.pages.indices.first(where: { frames[$0].contains(p) }), let image = model.loader?.page(sheet.pages[i])?.image else { return }
+        let f = frames[i], n = sheet.pages[i], onScreen = CGRect(x: (p.x - f.minX) / f.width, y: (p.y - f.minY) / f.height, width: 0, height: 0)
+        let spot = Enlarger.Spot(page: n, frame: f, rotation: sheet.rotation, point: sheet.rotation.undone.apply(onScreen).origin)
+        enlarger.enlarge(spot, in: bounds.size, backing: port.backing, comic: comic, image: image, lettering: { [model] in await model.lettering(on: n) },
+                         isCurrent: { [weak self] in self?.isCurrent($0) == true && self?.model.comic === comic })
+    }
+    /// Whether that page is still just where it was, with nothing in front of it.
+    private func isCurrent(_ s: Enlarger.Spot) -> Bool {
+        guard canEnlarge, sheet.rotation == s.rotation, shown?.pages == sheet.pages, let i = sheet.pages.firstIndex(of: s.page) else { return false }
+        return frames[i] == s.frame
+    }
+
+    /// Someone using the mouse may click a balloon, so the lettering is read by then. Reading with the keys alone never costs this.
+    private func readAhead() {
+        guard canEnlarge, let n = sheet.pages.first(where: { model.loader?.page($0) != nil && model.playback.words[$0] == nil && model.playback.readings[$0] == nil }) ?? nil, readAheadFor != n else { return }
+        readAheadFor = n
+        Task { [model] in _ = await model.lettering(on: n) }
+    }
+    private var readAheadFor: Int?
+
+    /// On the lettering itself the mouse belongs to the selectable text. A plain click there is for the balloon all the same;
+    /// a drag, or a double click on a word, still selects.
+    private func watchClicksOnText() {
+        guard clicks == nil else { return }
+        clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, let window = self.window, event.window === window else { return event }
+            return self.pressed(event, in: window) { window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged], until: $0, inMode: .eventTracking, dequeue: $1) }
+        }
+    }
+    /// Returns the event if it is for someone else. `next` looks at the next event of the mouse, or takes it.
+    func pressed(_ event: NSEvent, in window: NSWindow, next: (Date, Bool) -> NSEvent?) -> NSEvent? {
+        enlarger.cancel()
+        if event.clickCount > 1 { enlarger.close(animated: false); return event }
+        guard canEnlarge, !enlarger.isShown, !text.hasSelection, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+              let hit = window.contentView?.hitTest(window.contentView?.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow), text.overlays.contains(where: { hit.isDescendant(of: $0) }) else { return event }
+        let p = convert(event.locationInWindow, from: nil), limit = Date(timeIntervalSinceNow: 0.25)
+        // Waits, briefly, to see which it is. The finger always shakes a little.
+        while let e = next(limit, false) {
+            guard isClick(from: p, e) else { return event }
+            _ = next(limit, true)
+            if e.type == .leftMouseUp { takeKeys(); model.wakeControls(); enlarge(at: p); return nil }
+        }
+        return event
+    }
+    private var clicks: Any?
 
     private func onPage(_ event: NSEvent) -> CGPoint { port.onPage(convert(event.locationInWindow, from: nil)) }
     /// How close to a handle counts as on it, as a fraction of the page.
@@ -617,6 +691,7 @@ final class PageView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         if model.edit != nil { return model.editing { $0.drag(to: onPage(event)) } }
+        if let p = press, !isClick(from: p, event) { press = nil }
         if port.overflowsX || port.overflowsY { pan(event.deltaX, event.deltaY) }
     }
 
@@ -636,6 +711,9 @@ final class PageView: NSView {
         keyIsSpent = false
         if model.shelf.isVisible { if !shelfKey(event) { super.keyDown(with: event) }; return }
         if model.isPlaying, playKey(event) { return }
+        // Any key puts an enlarged balloon back; Esc does nothing more.
+        if enlarger.isShown, event.charactersIgnoringModifiers == "\u{1b}" { return enlarger.close() }
+        enlarger.close(animated: false)
         if model.goToText != nil, typePageNumber(event) { return }
         if model.edit != nil, editKey(event) { return }
         if shift, let key = event.specialKey, [.leftArrow, .rightArrow, .upArrow, .downArrow].contains(key) {

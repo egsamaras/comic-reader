@@ -310,6 +310,7 @@ private struct HelpCard: View {
         ("R  ⇧R", "Rotate every page right, left (stays until you change it)"), ("T", "Page strip"),
         ("1  2  3  4", "Whole page, fit height, fit width, actual size"), ("+  −  0", "Zoom in, out, reset (also pinch)"),
         ("⇧ + arrows", "Move around when zoomed (also two-finger drag)"), ("Hold L", "Loupe under the pointer"),
+        ("Click", "On a balloon or caption: enlarge it, and put it back"),
         ("⌘C", "Copy text selected on the page (drag over the lettering)"),
         ("F", "Full screen"), ("Esc", "Close whatever is open, then leave full screen"), ("⌘[  ⌘]", "Previous, next comic in the folder"),
     ] }

@@ -8,6 +8,7 @@ A native macOS reader for `.cbz`, `.cbr`, `.cb7` and PDF comics that can take yo
 
 - **Panel mode** (P) steps through the panels in reading order. Pages without clear panels are read in two halves, and covers are shown whole. Any page can be corrected by hand (E).
 - **Play** (C) and it reads itself: each panel stays as long as its lettering needs, the view drifts slowly across the picture, and the space around it glows in the picture's colours. Any key, click or swipe pauses; `,` and `.` set the pace.
+- **Click a speech balloon** or caption and it grows in place, large and sharp; click again and it goes back.
 - **Bookshelf** (B): the covers of every comic in the folders you choose, how far you are in each, and the ones you are in the middle of first. Files stay where they are.
 - **Trackpad first:** swipe to turn, pinch to zoom, two pages side by side (D), rotate (R).
 - **Right to left** (M), for manga: panels, facing pages, arrow keys, swipes and the page strip all follow. Remembered for each comic.
@@ -89,6 +90,8 @@ Whole real comics can be read through as a test. Use an optimised build, or dete
 **Playing.** `Cinema` holds the arithmetic: how long a step stays (a moment for the picture, then about 170 words a minute), how the view moves, and the glow. A panel much longer than the window is shown larger and followed along its length; lettering that would leave the window is given its reading time before the view moves. `ReaderModel+Play` keeps the time and counts words with macOS's text recognition, on this page and the next two. The clock waits for a page that is still loading, and a window that cannot be seen stops playing. `PageView` moves one layer, `camera`, that holds the page, the dimming and the glow, so panel mode underneath is the same as ever. Reduce Motion in System Settings stops the drift.
 
 **Bookshelf.** `ShelfScan` lists the comics in the chosen folders by name alone; a file is opened once, for its cover and page count, which `ShelfStore` keeps until the file changes or leaves the shelf. Files that are only in iCloud are not opened, as that would download them. `Shelf` joins this to the saved reading places and `ShelfView` shows it. The folders are read again each time the shelf is shown or the app comes to the front.
+
+**Enlarging a balloon.** `Balloon` starts from the lettering that macOS's text recognition found nearest the click and spreads through the colour it is printed on until the balloon's outline stops it. A shape that is mostly empty, or has drawing between its words, is art and not a balloon; lettering with no outline is cut out in a plain box, and only enlarged if it is small. If nothing good is found, the part of the page round the click is read again, larger, because small lettering is often missed on a whole page. `Enlarger` shows the cut-out over the page, from a picture decoded for that size. The page itself is read when the mouse first moves over it, so reading with the keys alone costs nothing.
 
 **Text.** `PageText` lays macOS's own text recognition over the page once it has been on screen for half a second.
 

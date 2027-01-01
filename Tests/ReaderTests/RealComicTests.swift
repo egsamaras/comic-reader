@@ -199,3 +199,58 @@ import ComicFixtures
         #expect(before[.modificationDate] as? Date == after[.modificationDate] as? Date && before[.size] as? Int == after[.size] as? Int, "the comic itself is never touched")
     }
 }
+
+/// On demand: BALLOONS="<comic>:<page>,<page> ..." (one a line) finds the balloon behind every line of lettering and, with SNAPSHOTS, draws them. Comics are only read.
+@Suite struct RealBalloonTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BALLOONS"] != nil)) func findsRealBalloons() async throws {
+        let env = ProcessInfo.processInfo.environment
+        var all = 0, outlined = 0, boxed = 0, extra = 0, slow = 0.0, times: [Double] = []
+        for (k, job) in env["BALLOONS"]!.split(separator: "\n").enumerated() {
+            let cut = job.lastIndex(of: ":")!, comic = try Comic(url: URL(fileURLWithPath: String(job[..<cut])))
+            for n in job[job.index(after: cut)...].split(separator: ",").compactMap({ Int($0) }) where comic.pages.indices.contains(n) {
+                guard let page = try comic.source(ofPage: n).decode(scale: { 2200 / $0.height }), let words = await Lettering.read(page.image, .none) else { continue }
+                let lines = words.lines.map(\.place)
+                var found: [Balloon] = [], missed: [CGRect] = []
+                for l in lines {
+                    let s = Date(), b = Balloon.find(in: page.image, at: CGPoint(x: l.midX, y: l.midY), lines: lines)
+                    times.append(-s.timeIntervalSinceNow); all += 1
+                    if let b { if b.hasOutline { outlined += 1 } else { boxed += 1 }; if !found.contains(where: { $0.place == b.place }) { found.append(b) } } else { missed.append(l) }
+                }
+                // Lettering only found by reading the page piece by piece: clicked on, as a reader would, through all the app does.
+                var unread: [Balloon] = []
+                for y in stride(from: 0.0, to: 1, by: 0.2) { for x in stride(from: 0.0, to: 1, by: 0.34) {
+                    let w = Double(page.image.width), h = Double(page.image.height), part = CGRect(x: x * w, y: y * h, width: 0.4 * w, height: 0.26 * h).intersection(CGRect(x: 0, y: 0, width: w, height: h)).integral
+                    for l in await Lettering.read(page.image.cropping(to: part)!, .none)?.lines ?? [] {
+                        let p = CGPoint(x: (part.minX + l.place.midX * part.width) / w, y: (part.minY + l.place.midY * part.height) / h)
+                        if (found + unread).contains(where: { $0.place.contains(p) }) { continue }
+                        let s = Date(), b = await Lettering.balloon(at: p, in: page.image, lines: lines, .none)
+                        slow = max(slow, -s.timeIntervalSinceNow)
+                        if let b { unread.append(b) }
+                    }
+                } }
+                extra += unread.count
+                guard let out = env["SNAPSHOTS"] else { continue }
+                let w = 800, h = page.image.height * w / page.image.width, W = CGFloat(w), H = CGFloat(h)
+                let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                c.interpolationQuality = .high
+                let whole = CGRect(x: 0, y: 0, width: W, height: H)
+                c.draw(page.image, in: whole); c.setFillColor(CGColor(gray: 0, alpha: 0.72)); c.fill(whole)
+                for (i, b) in (found + unread).enumerated() {
+                    let r = CGRect(x: b.place.minX * W, y: H - b.place.maxY * H, width: b.place.width * W, height: b.place.height * H)
+                    c.saveGState(); c.clip(to: r, mask: Self.grey(b.mask)); c.draw(page.image, in: whole); c.restoreGState()
+                    if !b.hasOutline || i >= found.count { c.setStrokeColor(!b.hasOutline ? CGColor(srgbRed: 1, green: 0.6, blue: 0, alpha: 1) : CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)); c.setLineWidth(2); c.stroke(r) }
+                }
+                c.setStrokeColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)); c.setLineWidth(2)
+                for m in missed { c.stroke(CGRect(x: m.minX * W, y: H - m.maxY * H, width: m.width * W, height: m.height * H)) }
+                try Fixtures.encode(c.makeImage()!, as: .png).write(to: URL(fileURLWithPath: out).appendingPathComponent(String(format: "b%02d-%03d.png", k, n)))
+            }
+        }
+        times.sort()
+        print("BALLOONS \(all) lines: \(outlined) outlined, \(boxed) boxed, \(all - outlined - boxed) nothing; \(extra) more by reading closer (slowest \(Int(slow * 1000)) ms); typical \(Int((times.isEmpty ? 0 : times[times.count / 2]) * 1000)) ms, slowest \(Int((times.last ?? 0) * 1000)) ms")
+    }
+    /// Clipping wants a grey picture, where white shows.
+    private static func grey(_ m: CGImage) -> CGImage {
+        let c = CGContext(data: nil, width: m.width, height: m.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        c.draw(m, in: CGRect(x: 0, y: 0, width: m.width, height: m.height)); return c.makeImage()!
+    }
+}
