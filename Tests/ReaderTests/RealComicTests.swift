@@ -254,3 +254,37 @@ import ComicFixtures
         c.draw(m, in: CGRect(x: 0, y: 0, width: m.width, height: m.height)); return c.makeImage()!
     }
 }
+
+/// On demand: DEPTHS="<comic>:<page>,<page> ..." (one a line) takes the panels apart for the depth effect, says how long that takes and, with SNAPSHOTS, draws how each ends. Comics are only read.
+@Suite struct RealDepthTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["DEPTHS"] != nil)) func takesRealPanelsApart() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let detector = try ModelDetector(package: root.appendingPathComponent("build/Comic Reader.app/Contents/Resources/manga-panel-rfdetr-med-576-fp16.mlmodelc"))
+        var all = 0, split = 0, times: [Double] = []
+        for (k, job) in env["DEPTHS"]!.split(separator: "\n").enumerated() {
+            let cut = job.lastIndex(of: ":")!, comic = try Comic(url: URL(fileURLWithPath: String(job[..<cut])))
+            for n in job[job.index(after: cut)...].split(separator: ",").compactMap({ Int($0) }) where comic.pages.indices.contains(n) {
+                guard let page = try comic.source(ofPage: n).decode(scale: { min(1, 2400 / $0.height) }), let words = await Lettering.read(page.image, .none) else { continue }
+                for (i, part) in try detector.detect(page.image).steps.enumerated() {
+                    let s = Date(), d = Depth.split(page.image, part: part, lines: words.lines.map(\.place), subject: Subject.find)
+                    all += 1; times.append(Date().timeIntervalSince(s))
+                    guard let d else { continue }
+                    split += 1
+                    guard let out = env["SNAPSHOTS"], let was = page.image.cropping(to: CGRect(x: d.part.minX * CGFloat(page.image.width), y: d.part.minY * CGFloat(page.image.height), width: CGFloat(d.back.width), height: CGFloat(d.back.height))) else { continue }
+                    let w = d.back.width, h = d.back.height
+                    let c = CGContext(data: nil, width: 2 * w + 10, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                    let r = CGRect(x: w + 10, y: 0, width: w, height: h)
+                    c.draw(was, in: CGRect(x: 0, y: 0, width: w, height: h)); c.draw(d.back, in: r)
+                    c.saveGState()
+                    c.clip(to: CGRect(x: r.minX + d.inside.minX * r.width, y: (1 - d.inside.maxY) * r.height, width: d.inside.width * r.width, height: d.inside.height * r.height))
+                    c.draw(d.front, in: r.insetBy(dx: -0.02 * r.width, dy: -0.02 * r.height)); c.restoreGState()
+                    if let t = d.top { c.draw(t, in: r) }
+                    try Fixtures.encode(c.makeImage()!, as: .jpeg).write(to: URL(fileURLWithPath: out).appendingPathComponent("\(env["NAME"] ?? "")\(k)-\(n)-\(i).jpg"))
+                }
+            }
+        }
+        times.sort()
+        print("\(all) panels, \(split) in layers, \(times.isEmpty ? "" : String(format: "middle %.2f s, slowest %.2f s", times[times.count / 2], times.last!))")
+    }
+}

@@ -16,6 +16,9 @@ extension ReaderModel {
         var isReadingWords = false
         /// Pages being read for something other than playing.
         var readings: [Int: Task<PageWords?, Never>] = [:]
+        /// Panels taken apart for the depth effect: the current one and the next. `depth` is nil where that would not look right.
+        var depths: [(page: Int, part: CGRect, width: Int, depth: Depth?)] = []
+        var isSplitting = false
         var ticker: Task<Void, Never>?
         var awake: NSObjectProtocol?
     }
@@ -52,6 +55,7 @@ extension ReaderModel {
         playback.ticker?.cancel(); playback.ticker = nil
         if let a = playback.awake { ProcessInfo.processInfo.endActivity(a); playback.awake = nil }
         pageView?.settle()
+        playback.depths = []
         wakeControls()
     }
 
@@ -70,7 +74,7 @@ extension ReaderModel {
     func tick(_ seconds: TimeInterval) {
         guard isPlaying else { return }
         if offer != nil || message != nil || goToText != nil || helpVisible || edit != nil { return pause() }
-        readWords()
+        readWords(); splitPanels()
         // The clock waits for the picture and its panels, however long they take.
         guard steps != nil, let loader, loader.page(page) != nil || loader.hasFailed(page) else { return }
         let due = Cinema.dwell(words: linesInStep.map { $0.map(\.words).reduce(0, +) }, wholePage: step.index == nil, pace: Prefs.pace) + Self.glide
@@ -84,6 +88,54 @@ extension ReaderModel {
             next()
             if offer != nil { pause() }   // the end of the comic
         }
+    }
+
+    // MARK: Depth
+
+    /// Whether anything moves while playing, and whether what is in front moves more.
+    static var moves: Bool { UserDefaults.standard.bool(forKey: Prefs.cinemaDrift) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var hasDepth: Bool { moves && UserDefaults.standard.bool(forKey: Prefs.cinemaDepth) }
+
+    /// The current panel taken apart, once that is done and if it can be.
+    var depthOfStep: Depth? {
+        guard Self.hasDepth, !closeUp, let i = step.index, let steps, steps.indices.contains(i) else { return nil }
+        return playback.depths.first { $0.page == page && $0.part == steps[i] }?.depth
+    }
+
+    /// The panel on screen and the one after it, in the order they are needed.
+    private var comingPanels: [(page: Int, part: CGRect)] {
+        guard let steps else { return [] }
+        var all: [(Int, CGRect)] = []
+        let i = step.index ?? -1
+        if !closeUp { all = [i, i + 1].filter(steps.indices.contains).map { (page, steps[$0]) } }
+        if i + 1 >= steps.count, page + 1 < pageCount, case let after = readingSteps(page + 1), !after.closeUp, let first = after.steps?.first { all.append((page + 1, first)) }
+        return all
+    }
+
+    /// Takes the coming panels apart, one at a time, so that each is ready before its turn.
+    private func splitPanels() {
+        guard Self.hasDepth, !playback.isSplitting, let comic, let loader else { return }
+        let coming = comingPanels
+        playback.depths.removeAll { d in !coming.contains { $0.page == d.page && $0.part == d.part } }
+        for (n, part) in coming {
+            // Waits for the lettering, as balloons have to stay whole; done again if the page has become much sharper.
+            guard let image = loader.page(n)?.image, let words = playback.words[n],
+                  !playback.depths.contains(where: { $0.page == n && $0.part == part && $0.width * 11 >= image.width * 10 }) else { continue }
+            playback.isSplitting = true
+            let lines = words?.lines.map { rotation.undone.apply($0.place) }
+            Task.detached(priority: n == page ? .userInitiated : .medium) { [weak self] in
+                let d = lines.flatMap { Depth.split(image, part: part, lines: $0, subject: Subject.find) }
+                await self?.panelSplit(d, n, part, image.width, comic.key)
+            }
+            return
+        }
+    }
+    private func panelSplit(_ d: Depth?, _ n: Int, _ part: CGRect, _ width: Int, _ key: String) {
+        playback.isSplitting = false
+        guard isPlaying, comic?.key == key else { return }
+        playback.depths.removeAll { $0.page == n && $0.part == part }
+        playback.depths.append((n, part, width, d))
+        if n == page { pageView?.lift() }
     }
 
     // MARK: Lettering

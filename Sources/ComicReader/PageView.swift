@@ -35,7 +35,7 @@ final class PageView: NSView {
     /// Holds the page and the dimming, so both can fade together.
     private let stage = CALayer(), dim = CAShapeLayer(), editor = EditorLayer()
     /// Inside the stage, holding the same things: what moves slowly while a comic plays. The glow lies over all but the current panel.
-    private let camera = CALayer(), glow = CALayer(), glowPicture = CALayer(), glowHole = CAShapeLayer()
+    private let camera = CALayer(), reliefs = CALayer(), glow = CALayer(), glowPicture = CALayer(), glowHole = CAShapeLayer()
     /// The pages of the sheet on screen; the second is empty unless that is a pair.
     private let leaves = [Leaf(), Leaf()], pages = CALayer(), loupe = CALayer()
     private var sheet = Sheet(0)
@@ -65,7 +65,7 @@ final class PageView: NSView {
         glowHole.fillRule = .evenOdd
         glow.mask = glowHole; glow.opacity = 0
         glow.addSublayer(glowPicture)
-        [pages, dim, glow].forEach(camera.addSublayer)
+        [pages, reliefs, dim, glow].forEach(camera.addSublayer)
         stage.addSublayer(camera)
         ([stage, editor] + leaves.map(\.notice) + [enlarger.layer, enlarger.note, loupe]).forEach(root.addSublayer)
         text.overlays.forEach(addSubview)
@@ -122,9 +122,9 @@ final class PageView: NSView {
         let frames = frames
         let moves = zip(leaves, frames).contains { !Leaf.isPut($0.page, over: $1, sheet.rotation) } || dim.path != hole || glowHole.path != glowing
         if animated, moves, hasPicture { glide(to: frames, hole, glowing) }
-        else if moves { (leaves.map(\.page) + [dim, glowHole]).forEach { $0.removeAnimation(forKey: "glide") } }
+        else if moves { (leaves.map(\.page) + standing.map(\.layer) + [dim, glowHole]).forEach { $0.removeAnimation(forKey: "glide") } }
         quietly {
-            stage.frame = bounds; dim.frame = bounds; pages.frame = bounds
+            stage.frame = bounds; dim.frame = bounds; pages.frame = bounds; reliefs.frame = bounds
             camera.bounds = bounds; camera.position = CGPoint(x: bounds.midX, y: bounds.midY)   // it may be enlarged, when it has no frame to set
             glow.frame = bounds; glowHole.frame = bounds; glowHole.path = glowing
             Leaf.put(glowPicture, over: bounds.insetBy(dx: -4, dy: -4), sheet.rotation)
@@ -133,6 +133,7 @@ final class PageView: NSView {
                 let over = sheet.isPair ? f : bounds
                 l.notice.frame = CGRect(x: over.minX, y: over.midY - 12, width: over.width, height: 48)
             }
+            for r in standing { r.put(over: onScreen(r)) }
             dim.path = hole
             dim.opacity = Float(min(max(UserDefaults.standard.double(forKey: Prefs.panelDim), 0), 1))
         }
@@ -201,6 +202,10 @@ final class PageView: NSView {
             let now = l.page.presentation() ?? l.page
             run(l.page, [("position", now.position, CGPoint(x: f.midX, y: f.midY)), ("bounds", now.bounds, CGRect(origin: .zero, size: sheet.rotation.apply(f.size)))])
         }
+        for r in standing {
+            let now = r.layer.presentation() ?? r.layer, to = r.target(onScreen(r))
+            run(r.layer, [("position", now.position, to.position), ("transform", now.transform, to.transform)])
+        }
         run(dim, [("path", (dim.presentation() ?? dim).path, hole)])
         run(glowHole, [("path", (glowHole.presentation() ?? glowHole).path, glowing)])
     }
@@ -226,23 +231,77 @@ final class PageView: NSView {
     func drift(starting: Bool) {
         guard let focus = model.focus else { return }
         let total = model.playback.planned, spent = starting ? 0 : min(model.playback.spent, total - 0.1), stays = total - ReaderModel.glide
-        let moves = UserDefaults.standard.bool(forKey: Prefs.cinemaDrift) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let take = moves ? Cinema.take(panel: port.onScreen(focus.part).size, view: bounds.size, wholePage: model.step.index == nil, rightToLeft: model.rightToLeft, seconds: stays, lines: model.linesInStep ?? []) : .init()
+        take = ReaderModel.moves ? Cinema.take(panel: port.onScreen(focus.part).size, view: bounds.size, wholePage: model.step.index == nil, rightToLeft: model.rightToLeft, seconds: stays, lines: model.linesInStep ?? []) : .init()
         let from = transform(take.from), to = transform(take.to)
         // A new page comes up at its first view; within a page the view glides there.
         let jumps = starting && (isFreshPage || !animatesPanels)
         let plan: [(TimeInterval, CATransform3D)] = [(ReaderModel.glide, from), (ReaderModel.glide + take.holdFirst, from), (total - take.holdLast, to), (total, to)]
-        let keys = [(spent, jumps ? from : camera.presentation()?.transform ?? camera.transform)] + plan.filter { $0.0 > spent }
+        move(camera, from: jumps ? from : camera.presentation()?.transform ?? camera.transform, plan, spent, total)
+        if starting { isFreshPage = false; lower(over: ReaderModel.glide) }
+        if relief == nil { lift() } else { moveRelief() }
+        light()
+    }
+    /// Sends a layer through a plan of (time, place), from where it is `spent` seconds into it.
+    private func move(_ l: CALayer, from now: CATransform3D, _ plan: [(TimeInterval, CATransform3D)], _ spent: TimeInterval, _ total: TimeInterval) {
+        let keys = [(spent, now)] + plan.filter { $0.0 > spent }
         let a = CAKeyframeAnimation(keyPath: "transform")
         a.values = keys.map(\.1)
         a.keyTimes = keys.map { NSNumber(value: ($0.0 - spent) / (total - spent)) }
         a.timingFunctions = keys.dropFirst().map { _ in CAMediaTimingFunction(name: .easeInEaseOut) }
         a.duration = total - spent
-        quietly { camera.transform = to }
-        camera.add(a, forKey: "drift")
-        if starting { isFreshPage = false }
-        light()
+        quietly { l.transform = plan.last!.1 }
+        l.add(a, forKey: "drift")
     }
+
+    // MARK: Depth
+
+    /// How the view moves across the current step.
+    private var take = Cinema.Take()
+    /// The current panel in layers, and those of panels just left, which are on their way out.
+    private(set) var relief: Relief?
+    private var leaving: [Relief] = []
+    private var standing: [Relief] { leaving + [relief].compactMap { $0 } }
+    private func onScreen(_ r: Relief) -> CGRect { port.onScreen(sheet.place(r.part, on: r.page)) }
+
+    /// Lays the layers of the current panel over the page, if they are ready. Nothing shows of that: they start as the panel looks.
+    func lift() {
+        guard model.isPlaying, model.playback.rolling, shown?.pages.contains(model.page) == true, let d = model.depthOfStep else { return }
+        if let relief { return quietly { relief.show(d) } }   // now sharper
+        // Too late once the view is moving: what is in front would have to jump.
+        let spent = model.playback.spent, rests = ReaderModel.glide + take.holdFirst
+        guard spent < rests + 0.3 else { return }
+        let r = Relief(d, page: model.page, rotation: sheet.rotation)
+        relief = r
+        quietly { r.put(over: onScreen(r)); reliefs.addSublayer(r.layer) }
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 0; a.toValue = 1; a.duration = 0.25
+        a.beginTime = CACurrentMediaTime() + max(0, ReaderModel.glide - spent); a.fillMode = .backwards   // after the view has come to rest on the panel
+        r.layer.add(a, forKey: "fade")
+        moveRelief()
+    }
+    private func moveRelief() {
+        guard let r = relief else { return }
+        let total = model.playback.planned, spent = min(model.playback.spent, total - 0.1), f = onScreen(r)
+        let still = CATransform3DIdentity, near = r.transform(Cinema.nearer(take.to, since: take, panel: f.size), on: f)
+        move(r.front, from: r.front.presentation()?.transform ?? r.front.transform, [(ReaderModel.glide + take.holdFirst, still), (total - take.holdLast, near), (total, near)], spent, total)
+    }
+    /// Puts what was in front back in its place, and then takes the layers away.
+    private func lower(over seconds: TimeInterval) {
+        guard let r = relief else { return }
+        relief = nil; leaving.append(r)
+        let back = CABasicAnimation(keyPath: "transform"), fade = CABasicAnimation(keyPath: "opacity")
+        back.fromValue = r.front.presentation()?.transform ?? r.front.transform; back.toValue = CATransform3DIdentity
+        back.duration = seconds * 0.7; back.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        fade.fromValue = r.layer.presentation()?.opacity ?? 1; fade.toValue = 0
+        fade.duration = seconds * 0.3; fade.beginTime = CACurrentMediaTime() + seconds * 0.7; fade.fillMode = .backwards
+        quietly { r.front.transform = CATransform3DIdentity; r.layer.opacity = 0 }
+        r.front.add(back, forKey: "drift")
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { r.layer.removeFromSuperlayer(); self?.leaving.removeAll { $0 === r } } }
+        r.layer.add(fade, forKey: "fade")
+        CATransaction.commit()
+    }
+    private func removeReliefs() { standing.forEach { $0.layer.removeFromSuperlayer() }; relief = nil; leaving = [] }
 
     /// Fetches the glow for the current step, off the main thread, and fades it in.
     private func light() {
@@ -269,6 +328,7 @@ final class PageView: NSView {
         camera.add(a, forKey: "drift")
         fade { glow.opacity = 0 }
         glowingFor = nil; isFreshPage = false
+        lower(over: 0.35)
         place(); request(); findText()
     }
 
@@ -409,6 +469,7 @@ final class PageView: NSView {
         }
         if slide != 0, isNew, hasPicture { slideOut(slide) }
         quietly {
+            if isNew { removeReliefs() }
             if let size, first != nil || sheet.isPair, isNew || sizeIsGuess {
                 port.show(pageSize: size, zoom: port.focus == nil ? model.zoom : 1, at: isNew || !movedSinceShown ? landing : .keep)
             }

@@ -74,6 +74,15 @@ public enum Cinema {
         return Take(from: Shot(zoom: zoom, x: way.x, y: way.y), to: Shot(zoom: zoom, x: -way.x, y: -way.y), holdFirst: first, holdLast: last)
     }
 
+    /// How far what stands in front has moved on the page when the view has gone from `first` to `now`, as it looks before the view itself is enlarged:
+    /// at first not at all, so that the panel starts as it was drawn; then a little towards the reader, and along with the view.
+    public static func nearer(_ now: Shot, since take: Take, panel: CGSize) -> Shot {
+        guard now != take.from else { return .still }
+        let most = 0.02 * max(panel.width, panel.height)
+        func along(_ a: CGFloat, _ b: CGFloat) -> CGFloat { min(max((b - a) / now.zoom * 0.05, -most), most) }
+        return Shot(zoom: 1.04, x: along(take.from.x, now.x), y: along(take.from.y, now.y))
+    }
+
     // MARK: Glow
 
     /// A small, soft, dark picture in the colours of one part of a page, to be stretched behind it.

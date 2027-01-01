@@ -18,9 +18,9 @@ enum Prefs {
     static let recents = isTestRun ? "recentComicsTest" : "recentComics"
     static let swipeAnimation = "swipeAnimation", swipeSensitivity = "swipeSensitivity", scrollSpeed = "scrollSpeed",
                panelAnimation = "panelAnimation", panelDim = "panelDim", panelWholeFirst = "panelWholeFirst", closeUp = "closeUpWithoutPanels",
-               fit = "newComicFit", pages = "newComicPages", panels = "newComicPanels", cinemaPace = "cinemaPace", cinemaDrift = "cinemaDrift", direction = "newComicDirection", background = "background", selectText = "selectText", enlarge = "enlargeBalloons"
+               fit = "newComicFit", pages = "newComicPages", panels = "newComicPanels", cinemaPace = "cinemaPace", cinemaDrift = "cinemaDrift", cinemaDepth = "cinemaDepth", direction = "newComicDirection", background = "background", selectText = "selectText", enlarge = "enlargeBalloons"
     static let defaults: [String: any Sendable] = [
-        swipeAnimation: true, swipeSensitivity: 1.0, scrollSpeed: 1.0, panelAnimation: true, panelDim: 0.6, panelWholeFirst: false, closeUp: true, cinemaPace: 1.0, cinemaDrift: true,
+        swipeAnimation: true, swipeSensitivity: 1.0, scrollSpeed: 1.0, panelAnimation: true, panelDim: 0.6, panelWholeFirst: false, closeUp: true, cinemaPace: 1.0, cinemaDrift: true, cinemaDepth: true,
         fit: FitMode.page.rawValue, pages: NewComic.asLast.rawValue, panels: NewComic.asLast.rawValue, direction: NewComic.off.rawValue, background: "141414", selectText: true, enlarge: true,
     ]
     static func register() { UserDefaults.standard.register(defaults: defaults) }
@@ -75,6 +75,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.closeUp) private var closeUp = true
     @AppStorage(Prefs.cinemaPace) private var pace = 1.0
     @AppStorage(Prefs.cinemaDrift) private var drift = true
+    @AppStorage(Prefs.cinemaDepth) private var depth = true
     @State private var isDefault = DefaultApp.isSet
 
     private func choices(_ title: String, _ value: Binding<NewComic>, off: String, on: String) -> some View {
@@ -129,6 +130,7 @@ struct SettingsView: View {
         Section("Playing") {
             Picker("Pace", selection: $pace) { ForEach(Cinema.paces, id: \.self) { Text(Prefs.paceText($0)).tag($0) } }
             Toggle("Move slowly across each panel", isOn: $drift).help("Always off while Reduce Motion is on in System Settings.")
+            Toggle("Bring characters forward from the background", isOn: $depth).disabled(!drift).help("Panels where it is not clear what is in front are shown as they are.")
         }
     }
 }
