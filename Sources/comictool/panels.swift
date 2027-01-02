@@ -220,3 +220,49 @@ func closeUps(_ dirs: [String], into out: String, models: String) throws {
     } }
     lines.sorted().forEach { print($0) }
 }
+
+struct KeptPage: Codable { var file: String, panels: [PanelCleanup.Box], text: [PanelCleanup.Box] }
+
+/// Copies pages spread through the comics given into a folder, with what the model saw on them, so that changes to the clean-up can be tried quickly on many pages.
+func keepPages(_ dir: String, every: Int, from: Int, comics: [String], models: String) throws {
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    let model = try ModelDetector(package: URL(fileURLWithPath: "\(models)/rfdetr/manga-panel-rfdetr-med-576-fp16.mlmodelc")), lock = NSLock()
+    nonisolated(unsafe) var kept: [KeptPage] = []
+    for path in comics where Neighbours.isComic(URL(fileURLWithPath: path)) {
+        guard let comic = try? Comic(url: URL(fileURLWithPath: path)) else { continue }
+        let pages = Array(stride(from: from, to: comic.pages.count, by: every)), name = String(comic.key.prefix(6))
+        DispatchQueue.concurrentPerform(iterations: pages.count) { i in autoreleasepool {
+            guard let image = (try? comic.source(ofPage: pages[i]))?.decode(scale: { min(1, 1200 / max($0.width, $0.height)) })?.image, let b = try? model.boxes(image, above: 0.08) else { return }
+            let file = "\(name)-\(String(format: "%03d", pages[i] + 1)).jpg"
+            guard let to = CGImageDestinationCreateWithURL(URL(fileURLWithPath: "\(dir)/\(file)") as CFURL, "public.jpeg" as CFString, 1, nil) else { return }
+            CGImageDestinationAddImage(to, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+            guard CGImageDestinationFinalize(to) else { return }
+            lock.withLock { kept.append(.init(file: file, panels: b.panels, text: b.text)) }
+        } }
+    }
+    try JSONEncoder().encode(kept.sorted { $0.file < $1.file }).write(to: URL(fileURLWithPath: "\(dir)/kept-\(from)-\(every)-\(ProcessInfo.processInfo.processIdentifier).json"))
+    print("\(kept.count) pages")
+}
+
+/// Cleans up the kept pages again. Compared with earlier results, it draws each page that came out differently, before and after.
+func lookAgain(_ dir: String, into out: String, comparedWith earlier: String?, results: String) throws {
+    try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+    let pages = try FileManager.default.contentsOfDirectory(atPath: dir).filter { $0.hasPrefix("kept-") }.flatMap { try JSONDecoder().decode([KeptPage].self, from: Data(contentsOf: URL(fileURLWithPath: "\(dir)/\($0)"))) }.sorted { $0.file < $1.file }
+    let before = try earlier.map { try JSONDecoder().decode([String: PanelResult].self, from: Data(contentsOf: URL(fileURLWithPath: $0))) }, lock = NSLock()
+    nonisolated(unsafe) var all: [String: PanelResult] = [:], lines: [String] = []
+    DispatchQueue.concurrentPerform(iterations: pages.count) { i in autoreleasepool {
+        let p = pages[i]
+        guard let image = try? loadImage("\(dir)/\(p.file)") else { return }
+        let r = PanelCleanup.clean(p.panels, text: p.text.filter { $0.score > 0.5 }.map(\.rect), faintText: p.text.filter { $0.score > 0.3 && $0.score <= 0.5 }.map(\.rect), threshold: 0.5, image: image)
+        lock.withLock { all[p.file] = r }
+        guard let b = before?[p.file], b.steps.count != r.steps.count || zip(b.steps, r.steps).contains(where: { $0.iou($1) < 0.97 }) else { return }
+        let shots = [b, r].map { PanelDebug.draw($0, on: image, longest: 700, title: String(p.file.dropLast(4))) }, w = shots[0].width
+        let c = CGContext(data: nil, width: 2 * w + 10, height: shots[0].height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        for (n, s) in shots.enumerated() { c.draw(s, in: CGRect(x: n * (w + 10), y: 0, width: w, height: s.height)) }
+        try? savePNG(c.makeImage()!, "\(out)/\(p.file)")
+        lock.withLock { lines.append("\(p.file.dropLast(4)) \(b.steps.count) -> \(r.steps.count)  \(r.note)") }
+    } }
+    try JSONEncoder().encode(all).write(to: URL(fileURLWithPath: results))
+    lines.sorted().forEach { print($0) }
+    print("\(pages.count) pages, \(all.values.count { $0.steps.isEmpty }) shown whole" + (before == nil ? "" : ", \(lines.count) changed"))
+}

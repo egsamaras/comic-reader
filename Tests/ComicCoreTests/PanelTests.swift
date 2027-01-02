@@ -341,14 +341,64 @@ private func r(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect { C
 
     @Test func faintInsetsCountOnlyWhenThePageHasAFrameThere() {
         let big = r(0.05, 0.05, 0.9, 0.42), low = r(0.05, 0.53, 0.9, 0.42), inset = r(0.6, 0.1, 0.25, 0.2), image = page([big, low])
-        let c = CGContext(data: nil, width: 800, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-        c.draw(image, in: CGRect(x: 0, y: 0, width: 800, height: 1200))
-        let frame = CGRect(x: 480, y: 0.7 * 1200, width: 200, height: 240)
-        c.setFillColor(CGColor(gray: 0.8, alpha: 1)); c.fill(frame)
-        c.setStrokeColor(CGColor(gray: 0, alpha: 1)); c.setLineWidth(5); c.stroke(frame)
         let raw = [box(big), box(low), box(inset, 0.35)]
-        #expect(PanelCleanup.clean(raw, threshold: 0.5, image: c.makeImage()!).panels.count == 3)
+        #expect(PanelCleanup.clean(raw, threshold: 0.5, image: framed(image, [inset], gutter: 12)).panels.count == 3)
         #expect(PanelCleanup.clean(raw, threshold: 0.5, image: image).panels.count == 2)
+        // A table or a poster in the picture has an outline, but no gutter.
+        #expect(PanelCleanup.clean(raw, threshold: 0.5, image: framed(image, [inset], gutter: 0)).panels.count == 2)
+    }
+
+    /// Pictures with a thick outline lying on a page, each with a white strip round it or none.
+    private func framed(_ image: CGImage, _ frames: [CGRect], gutter: CGFloat) -> CGImage {
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let c = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        for f in frames {
+            let q = CGRect(x: f.minX * w, y: (1 - f.maxY) * h, width: f.width * w, height: f.height * h)
+            c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fill(q.insetBy(dx: -gutter, dy: -gutter))
+            c.setFillColor(CGColor(gray: 0.8, alpha: 1)); c.fill(q)
+            c.setStrokeColor(CGColor(gray: 0, alpha: 1)); c.setLineWidth(5); c.stroke(q)
+        }
+        return c.makeImage()!
+    }
+
+    @Test func aFaintInsetInLineWithOneThatWasFoundNeedsNoGutter() {
+        let big = r(0.05, 0.05, 0.9, 0.42), low = r(0.05, 0.53, 0.9, 0.42), first = r(0.2, 0.15, 0.25, 0.2), second = r(0.47, 0.15, 0.25, 0.2), image = framed(page([big, low]), [first, second], gutter: 0)
+        #expect(PanelCleanup.clean([box(big), box(low), box(first), box(second, 0.35)], threshold: 0.5, image: image).panels.count == 4)
+        #expect(PanelCleanup.clean([box(big), box(low), box(first, 0.35), box(second, 0.35)], threshold: 0.5, image: image).panels.count == 2)
+    }
+
+    /// Boxes from a real page: only black lay between two panels on the right, and the model took them for one that covered part of its neighbour.
+    @Test func twoPanelsTakenForOneComeApart() {
+        let upper = r(0.645, 0.389, 0.333, 0.16), lower = r(0.466, 0.558, 0.512, 0.168), both = r(0.466, 0.388, 0.512, 0.338), beside = r(0.027, 0.388, 0.603, 0.161)
+        let top = r(0.03, 0.03, 0.945, 0.345), left = r(0.027, 0.563, 0.43, 0.163), end = r(0.027, 0.735, 0.945, 0.24), image = page([top, beside, upper, left, lower, end])
+        let found = [box(both, 0.97), box(end, 0.97), box(top, 0.96), box(left, 0.95), box(beside, 0.94)]
+        let out = PanelCleanup.clean(found + [box(upper, 0.12)], threshold: 0.5, image: image).steps
+        #expect(out.count == 6 && zip(out, [top, beside, upper, left, lower, end]).allSatisfy { $0.iou($1) > 0.85 }, "\(out)")
+        // The same with the page on its side, and upside down.
+        func apart(_ turn: (CGRect) -> CGRect) -> [CGRect] { PanelCleanup.takeApart(found.map { box(turn($0.rect), $0.score) }, hints: [box(turn(upper), 0.21)], image: page([top, beside, upper, left, lower, end].map(turn))).map(\.rect) }
+        for turn: (CGRect) -> CGRect in [{ $0 }, { CGRect(x: $0.minY, y: $0.minX, width: $0.height, height: $0.width) }, { CGRect(x: 1 - $0.maxX, y: 1 - $0.maxY, width: $0.width, height: $0.height) }] {
+            let parts = apart(turn)
+            #expect(parts.count == 6 && [upper, lower].allSatisfy { p in parts.contains { $0.iou(turn(p)) > 0.9 } })
+        }
+        #expect(PanelCleanup.takeApart(found, hints: [], image: image).count == 5, "not without a sign of the upper one")
+        #expect(PanelCleanup.takeApart([box(upper), box(lower), box(beside)], hints: [box(r(0.7, 0.4, 0.2, 0.1), 0.3)], image: image).count == 3)
+        // One tall picture with another lying on its side: nothing divides it, whatever the model thinks it sees.
+        #expect(PanelCleanup.takeApart(found, hints: [box(upper, 0.21)], image: page([top, both, left, end])).count == 5)
+    }
+
+    /// Also from a real page: a face filled the bottom of it, with the last panel lying on top.
+    @Test func aBigPictureBehindASmallPanelIsFound() {
+        let top = r(0.04, 0.03, 0.94, 0.37), middle = r(0.04, 0.42, 0.94, 0.2), face = r(0.0, 0.64, 1, 0.36), last = r(0.54, 0.8, 0.43, 0.16), image = framed(page([top, middle, face]), [last], gutter: 0)
+        let found = [box(top), box(middle), box(last)]
+        let out = PanelCleanup.clean(found + [box(r(0.018, 0.645, 0.964, 0.335), 0.41)], threshold: 0.5, image: image)
+        #expect(out.steps.count == 4 && out.steps.last.map { $0.iou(last) > 0.9 } == true && out.steps.contains { $0.iou(face) > 0.85 }, "\(out)")
+        #expect(PanelCleanup.clean(found, threshold: 0.5, image: image, fillGaps: false).steps.isEmpty)
+        // Seen better, but still doubtful and too small: the page reads the same.
+        let better = PanelCleanup.clean(found + [box(r(0.02, 0.645, 0.96, 0.335), 0.56)], threshold: 0.5, image: image)
+        #expect(better.steps.count == 4 && better.steps.contains { $0.iou(face) > 0.85 }, "\(better)")
+        // Without a frame of its own the small one may be a part of the big picture.
+        #expect(PanelCleanup.clean(found, threshold: 0.5, image: page([top, middle, face])).steps.isEmpty)
     }
 
     // Filling a gap. Three panels of four are found; the fourth is bottom left.

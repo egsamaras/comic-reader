@@ -101,10 +101,12 @@ do {
     case "panel-count" where args.count == 3: try countPanels(args[1], into: args[2], models: "Models")
     case "panel-pick" where args.count > 3: try pickPages(Int(args[1])!, seed: Int(args[2])!, to: args[3], excluding: Array(args.dropFirst(4)))
     case "panel-scan" where args.count > 4: try scan(args[1], every: Int(args[2])!, from: Int(args[3])!, comics: Array(args.dropFirst(4)), models: "Models")
+    case "panel-keep" where args.count > 4: try keepPages(args[1], every: Int(args[2])!, from: Int(args[3])!, comics: Array(args.dropFirst(4)), models: "Models")
+    case "panel-again" where args.count > 3: try lookAgain(args[1], into: args[2], comparedWith: args.count > 4 ? args[4] : nil, results: args[3])
     case "panel-gaps" where args.count > 2: try tryGaps(Array(args.dropFirst(2)), into: args[1])
     case "panel-comic" where args.count == 2: try comicPanels(args[1], models: "Models")
     case "panel-close" where args.count > 2: try closeUps(Array(args.dropFirst(2)), into: args[1], models: "Models")
     case "panel-bench" where args.count > 1: try bench(args[1], models: "Models", debug: args.count > 2 ? args[2] : nil, only: Set(args.dropFirst(3)))
-    default: print("usage: comictool panels <image> [gutter|rfdetr] [debug.png] | panel-set <folder> <seed> <pages per layout> | panel-pages <list.json> <folder> | panel-bench <folder> [debug folder] [page...] | panel-comic <comic> | panel-scan <folder> <every> <from> <comic>... | panel-gaps <out folder> <scan folder>... | panel-close <out folder> <scan folder>... | fixtures <folder> | verify <comic>... | sizes [check] <comic>... | read <comic> [seconds per page] [page|height|width|actual]")
+    default: print("usage: comictool panels <image> [gutter|rfdetr] [debug.png] | panel-set <folder> <seed> <pages per layout> | panel-pages <list.json> <folder> | panel-bench <folder> [debug folder] [page...] | panel-comic <comic> | panel-scan <folder> <every> <from> <comic>... | panel-keep <folder> <every> <from> <comic>... | panel-again <kept folder> <out folder> <results.json> [earlier results.json] | panel-gaps <out folder> <scan folder>... | panel-close <out folder> <scan folder>... | fixtures <folder> | verify <comic>... | sizes [check] <comic>... | read <comic> [seconds per page] [page|height|width|actual]")
     }
 } catch { print("error:", error.localizedDescription); exit(1) }

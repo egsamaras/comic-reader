@@ -8,14 +8,16 @@ import CoreText
 public enum PanelCleanup {
     public struct Box: Codable, Sendable { public var rect: CGRect; public var score: Double; public init(rect: CGRect, score: Double) { self.rect = rect; self.score = score } }
 
-    public static func clean(_ raw: [Box], text: [CGRect] = [], faintText: [CGRect] = [], threshold: Double, image: CGImage, fillGaps: Bool = true) -> PanelResult {
-        var r = steps(raw, text: text, threshold: threshold, image: image, fillGaps: fillGaps)
+    /// Boxes scoring under 0.2 are hints: they only show where a box that is already known to be wrong comes apart.
+    public static func clean(_ all: [Box], text: [CGRect] = [], faintText: [CGRect] = [], threshold: Double, image: CGImage, fillGaps: Bool = true) -> PanelResult {
+        let raw = all.filter { $0.score >= 0.2 }, hints = all.filter { $0.score < threshold }
+        var r = steps(raw, hints: hints, text: text, threshold: threshold, image: image, fillGaps: fillGaps)
         // Last of all, so that wider panels change neither their order nor whether they are trusted.
         r.panels = fitLettering(dropPieces(r.panels, raw: raw), text: text + faintText)
         return r
     }
 
-    private static func steps(_ raw: [Box], text: [CGRect], threshold: Double, image: CGImage, fillGaps: Bool) -> PanelResult {
+    private static func steps(_ raw: [Box], hints: [Box], text: [CGRect], threshold: Double, image: CGImage, fillGaps: Bool) -> PanelResult {
         let page = CGRect(x: 0, y: 0, width: 1, height: 1)
         var kept: [Box] = []
         for b in raw.sorted(by: { $0.score > $1.score }) where b.score >= threshold {
@@ -29,28 +31,83 @@ public enum PanelCleanup {
             let inside = kept.enumerated().filter { $0.offset != i && $0.element.rect.fraction(inside: b.rect) > 0.85 }.map(\.element.rect)
             return inside.count < 2 || inside.reduce(0) { $0 + $1.area } < 0.75 * b.rect.area
         }.map(\.element)
+        kept = takeApart(kept, hints: hints, image: image)
         let insets = likelyInsets(raw, in: kept, below: threshold, image: image)
         let certain = kept.map { $0.score >= 0.9 }
         // Lettering in a panel the model only half saw belongs there, not to the neighbour that was found.
         let faint = raw.filter { b in b.score >= 0.3 && b.score < threshold && b.rect.area > 0.04 && kept.allSatisfy { b.rect.overlap($0.rect) < 0.1 * min(b.rect.area, $0.rect.area) } }.map(\.rect)
         let plain = finish(kept.map(\.rect) + insets, certain: certain, faint: faint, text: text, lowest: kept.map(\.score).min() ?? 0, sure: sure, image: image)
         // Only a page that would be shown whole is given a second chance, so filling gaps cannot spoil one that was right.
-        guard fillGaps, !plain.confident, let gap = gap(in: kept.map(\.rect), image: image), let raster = PageRaster(image, longest: 900),
-              // A space mostly taken up by lettering is an article or a credits block, not a picture.
-              text.reduce(0, { $0 + $1.overlap(gap) }) < 0.5 * gap.area else { return plain }
-        // Nothing but background there: leave it out, and do not hold it against the page.
-        if raster.isBlank(gap) {
-            let rest = finish(kept.map(\.rect) + insets, certain: certain, faint: faint, text: text, lowest: kept.map(\.score).min()!, sure: sure, guessed: true, empty: [gap], image: image)
-            return rest.confident && isTidy(rest.panels, on: raster) ? rest : plain
+        guard fillGaps, !plain.confident, let raster = PageRaster(image, longest: 900) else { return plain }
+        func filled(_ gap: CGRect, behindAnother: Bool = false) -> PanelResult? {
+            // A space mostly taken up by lettering is an article or a credits block, not a picture.
+            guard text.reduce(0, { $0 + $1.overlap(gap) }) < 0.5 * gap.area else { return nil }
+            // Nothing but background there: leave it out, and do not hold it against the page.
+            if raster.isBlank(gap) {
+                let rest = finish(kept.map(\.rect) + insets, certain: certain, faint: faint, text: text, lowest: kept.map(\.score).min()!, sure: sure, guessed: true, empty: [gap], image: image)
+                return rest.confident && isTidy(rest.panels, on: raster) ? rest : nil
+            }
+            // Weak scores are forgiven only when the model itself faintly saw a panel in that very place.
+            let seen = raw.contains { $0.rect.iou(gap) > 0.7 }
+            var boxes = kept.map(\.rect)
+            // The space may be the rest of the picture beside it.
+            if !behindAnother, let i = boxes.indices.first(where: { continues(boxes[$0], into: gap, raw: raw, seen: seen, raster: raster) }) { boxes[i] = boxes[i].union(gap) } else { boxes.append(gap) }
+            var out = finish(boxes + insets, certain: certain, text: text, lowest: kept.map(\.score).min()!, sure: seen ? sureBesideGap : sure, guessed: true, image: image)
+            out.note += seen ? ", gap filled (faintly seen)" : ", gap filled"
+            return out.confident && isTidy(out.panels, on: raster) ? out : nil
         }
-        // Weak scores are forgiven only when the model itself faintly saw a panel in that very place.
-        let seen = raw.contains { $0.rect.iou(gap) > 0.7 }
-        var boxes = kept.map(\.rect)
-        // The space may be the rest of the picture beside it.
-        if let i = boxes.indices.first(where: { continues(boxes[$0], into: gap, raw: raw, seen: seen, raster: raster) }) { boxes[i] = boxes[i].union(gap) } else { boxes.append(gap) }
-        var filled = finish(boxes + insets, certain: certain, text: text, lowest: kept.map(\.score).min()!, sure: seen ? sureBesideGap : sure, guessed: true, image: image)
-        filled.note += seen ? ", gap filled (faintly seen)" : ", gap filled"
-        return filled.confident && isTidy(filled.panels, on: raster) ? filled : plain
+        if let gap = gap(in: kept.map(\.rect), image: image), let out = filled(gap) { return out }
+        // The missing picture may be a big one with a small panel lying on it, which leaves no empty box where it is.
+        for i in kept.indices where raster.framed(kept[i].rect) {
+            let others = kept.indices.filter { $0 != i }.map { kept[$0].rect }, small = kept[i].rect
+            if let gap = gap(in: others, image: image), small.fraction(inside: gap) > 0.9, small.area < 0.5 * gap.area,
+               // Where the model saw nothing at all, the space must be full of art, or it may be only what is left between the panels.
+               raw.contains(where: { $0.rect.iou(gap) > 0.7 }) || inked(gap, image) > 0.9, var out = filled(gap, behindAnother: true) { out.note += " below a panel"; return out }
+        }
+        // A big picture with a small panel lying on it often comes back doubtful and a little too small. Take it for a hint instead, and see whether the space there is a panel.
+        // Only then: any other doubtful box means the whole page, as covers and credits have them too.
+        let doubtful = kept.filter { $0.score < sure }
+        if doubtful.count == 1, kept.contains(where: { $0.score >= sure && $0.rect.fraction(inside: doubtful[0].rect) > 0.9 && raster.framed($0.rect) }), let i = raw.firstIndex(where: { $0.score == doubtful[0].score && $0.rect.iou(doubtful[0].rect) > 0.9 }) {
+            var again = raw
+            again[i].score = threshold - 0.001
+            let out = steps(again, hints: hints, text: text, threshold: threshold, image: image, fillGaps: true)
+            if out.confident, out.panels.contains(where: { $0.iou(raw[i].rect) > 0.7 }) { return out }
+        }
+        return plain
+    }
+
+    /// Two panels with only black between them can come back as one box, which then covers part of the panel beside the upper one.
+    /// That overlap shows something is wrong, and a faint box filling the rest of the row shows where the box comes apart.
+    /// The page must have a plain line there: a tall picture with others lying on its side looks just the same to the model.
+    static func takeApart(_ kept: [Box], hints: [Box], image: CGImage) -> [Box] {
+        func crosses(_ a: CGRect, _ b: CGRect) -> Bool { let s = a.overlap(b) / min(a.area, b.area); return s > 0.15 && s < 0.9 }
+        guard !hints.isEmpty, kept.indices.contains(where: { i in kept[(i + 1)...].contains { crosses(kept[i].rect, $0.rect) } }), let raster = PageRaster(image, longest: 900) else { return kept }
+        var out = kept
+        for i in kept.indices {
+            let a = kept[i].rect
+            func apart() -> [CGRect]? {
+                for b in kept.indices.filter({ $0 != i }).map({ kept[$0].rect }) where crosses(a, b) {
+                    for c in hints where c.rect.fraction(inside: a) > 0.9 && c.rect.overlap(b) < 0.1 * min(c.rect.area, b.area) { for across in [true, false] {
+                        // Along the row, and from its top to its bottom; a column is a row on its side.
+                        func lie(_ r: CGRect) -> CGRect { across ? r : CGRect(x: r.minY, y: r.minX, width: r.height, height: r.width) }
+                        let (a, b, c) = (lie(a), lie(b), lie(c.rect))
+                        func near(_ p: CGFloat, _ q: CGFloat) -> Bool { abs(p - q) < 0.03 }
+                        guard near(c.minY, max(a.minY, b.minY)), near(c.maxY, min(a.maxY, b.maxY)) else { continue }
+                        let left = b.minX < c.minX   // the neighbour is on this side
+                        guard left ? near(b.maxX, c.minX) && near(c.maxX, a.maxX) : near(b.minX, c.maxX) && near(c.minX, a.minX) else { continue }
+                        let x0 = left ? c.minX : a.minX, x1 = left ? a.maxX : c.maxX, atTop = near(c.minY, a.minY)
+                        guard atTop != near(c.maxY, a.maxY) else { continue }
+                        let cut = atTop ? c.maxY : c.minY, width = x1 - x0
+                        let piece = atTop ? CGRect(x: x0, y: a.minY, width: width, height: cut - a.minY) : CGRect(x: x0, y: cut, width: width, height: a.maxY - cut)
+                        let rest = atTop ? CGRect(x: a.minX, y: cut, width: a.width, height: a.maxY - cut) : CGRect(x: a.minX, y: a.minY, width: a.width, height: cut - a.minY)
+                        if min(piece.width, piece.height, rest.width, rest.height) > 0.08, raster.isDivided(lie(a), at: cut, vertical: !across) { return [lie(piece), lie(rest)] }
+                    } }
+                }
+                return nil
+            }
+            if let parts = apart() { out[i].rect = parts[0]; out.append(Box(rect: parts[1], score: kept[i].score)) }
+        }
+        return out
     }
 
     /// Side by side with at most a sliver shared, or one inside the other. Panels that cut across each other mean the page was misread,
@@ -152,6 +209,18 @@ public enum PanelCleanup {
         return q.width > 0.15 && q.height > 0.08 && q.area > 0.04 && ink(q) > 0.4 ? q : nil
     }
 
+    /// How much of a part of the page is anything but paper.
+    private static func inked(_ q: CGRect, _ image: CGImage) -> Double {
+        guard let r = PageRaster(image, longest: 300) else { return 0 }
+        let ground = r.mask(r.edgeColour, tolerance: 34), white = r.mask((252, 252, 252), tolerance: 30)
+        var ink = 0, all = 0
+        for y in Int(q.minY * CGFloat(r.height))..<min(r.height, Int(q.maxY * CGFloat(r.height))) { for x in Int(q.minX * CGFloat(r.width))..<min(r.width, Int(q.maxX * CGFloat(r.width))) {
+            all += 1
+            if !ground[y * r.width + x] && !white[y * r.width + x] { ink += 1 }
+        } }
+        return Double(ink) / Double(max(1, all))
+    }
+
     /// Widens panels so that no balloon or caption is cut by a panel's edge. A little of the neighbour in view is better than half a sentence.
     static func fitLettering(_ panels: [CGRect], text: [CGRect]) -> [CGRect] {
         var out = panels
@@ -239,7 +308,8 @@ public enum PanelCleanup {
         }
     }
 
-    /// Insets the model half noticed, kept only when the page really has straight edges where it said.
+    /// Insets the model half noticed, kept only when the page really has a frame there with a gutter round it, or in line with one that was found.
+    /// Posters, windows and tables have straight edges as well. An inset left out is still seen in the panel it lies on.
     static func likelyInsets(_ raw: [Box], in kept: [Box], below threshold: Double, image: CGImage) -> [CGRect] {
         let maybe = raw.filter { b in
             b.score < threshold && b.score >= 0.2 && b.rect.area > 0.012 && b.rect.width > 0.08 && b.rect.height > 0.05
@@ -250,8 +320,12 @@ public enum PanelCleanup {
                 && kept.allSatisfy { b.rect.fraction(inside: $0.rect) > 0.95 || b.rect.overlap($0.rect) < 0.05 * min(b.rect.area, $0.rect.area) }
         }.sorted { $0.score > $1.score }
         guard !maybe.isEmpty, let r = PageRaster(image, longest: 900) else { return [] }
+        /// Beside a panel that was found, as high as that one and level with it.
+        func isInRow(_ q: CGRect) -> Bool {
+            kept.contains { k in abs(k.rect.minY - q.minY) < 0.015 && abs(k.rect.maxY - q.maxY) < 0.015 && max(k.rect.minX - q.maxX, q.minX - k.rect.maxX) < 0.04 && k.rect.overlap(q) < 0.05 * q.area }
+        }
         var out: [CGRect] = []
-        for b in maybe where !out.contains(where: { $0.overlap(b.rect) > 0 }) && r.framed(b.rect) { out.append(b.rect) }
+        for b in maybe where !out.contains(where: { $0.overlap(b.rect) > 0 }) && r.framed(b.rect) && (r.hasGutter(round: b.rect) || isInRow(b.rect)) { out.append(b.rect) }
         return out
     }
 
@@ -281,7 +355,7 @@ public final class ModelDetector: @unchecked Sendable {   // MLModel predictions
     }
 
     /// Everything the model proposes, as panels and as speech or caption boxes.
-    public func boxes(_ image: CGImage) throws -> (panels: [PanelCleanup.Box], text: [PanelCleanup.Box]) {
+    public func boxes(_ image: CGImage, above least: Double = 0.2) throws -> (panels: [PanelCleanup.Box], text: [PanelCleanup.Box]) {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, Self.side, Self.side, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
         guard let buffer else { throw ComicError.unreadable("no memory for the detector") }
@@ -300,15 +374,15 @@ public final class ModelDetector: @unchecked Sendable {   // MLModel predictions
             func d(_ k: Int) -> Double { dets[[0, i, k] as [NSNumber]].doubleValue }
             for kind in 0...1 {   // channel 1 is panel, 2 is text
                 let score = 1 / (1 + exp(-logits[[0, i, kind + 1] as [NSNumber]].doubleValue))
-                if score > 0.2 { found[kind].append(.init(rect: CGRect(x: d(0) - d(2) / 2, y: d(1) - d(3) / 2, width: d(2), height: d(3)), score: score)) }
+                if score > least { found[kind].append(.init(rect: CGRect(x: d(0) - d(2) / 2, y: d(1) - d(3) / 2, width: d(2), height: d(3)), score: score)) }
             }
         }
         return (found[0], found[1])
     }
 
     public func detect(_ image: CGImage, threshold: Double = 0.5) throws -> PanelResult {
-        let b = try boxes(image)
-        var r = PanelCleanup.clean(b.panels, text: b.text.filter { $0.score > 0.5 }.map(\.rect), faintText: b.text.filter { $0.score > 0.3 && $0.score <= 0.5 }.map(\.rect), threshold: threshold, image: image)
+        let all = try boxes(image, above: 0.08), b = (panels: all.panels.filter { $0.score > 0.2 }, text: all.text.filter { $0.score > 0.2 })
+        var r = PanelCleanup.clean(all.panels, text: b.text.filter { $0.score > 0.5 }.map(\.rect), faintText: b.text.filter { $0.score > 0.3 && $0.score <= 0.5 }.map(\.rect), threshold: threshold, image: image)
         if r.steps.isEmpty {
             r.closeUps = CloseUp.parts(panels: b.panels, text: b.text, image: image)
             r.shape = CGSize(width: image.width, height: image.height)

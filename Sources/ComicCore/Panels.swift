@@ -182,6 +182,38 @@ struct PageRaster {
     }
     func framed(_ q: CGRect) -> Bool { let e = edges(q).sorted(); return e[1] > 0.6 && e.reduce(0, +) > 2.4 }
 
+    /// 1 for a line of plain white, -1 for a line of black, 0 for anything else. Balloons may lie across it here and there.
+    private func plain(_ k: Int, _ a: Int, _ b: Int, vertical: Bool, share: Double = 0.8) -> Int {
+        let a = max(0, a), b = min(b, vertical ? height : width)
+        guard k >= 0, k < (vertical ? width : height), b > a else { return 0 }
+        var black = 0, white = 0
+        for i in a..<b {
+            let p = 4 * (vertical ? i * width + k : k * width + i), c = (pixels[p], pixels[p + 1], pixels[p + 2])
+            if max(c.0, c.1, c.2) < 50 { black += 1 } else if min(c.0, c.1, c.2) > 215 { white += 1 }
+        }
+        return Double(white) > share * Double(b - a) ? 1 : Double(black) > share * Double(b - a) ? -1 : 0
+    }
+
+    /// Whether a plain black or white line runs across a rectangle, at or very near a height (or, if vertical, a place along its width).
+    func isDivided(_ q: CGRect, at: CGFloat, vertical: Bool) -> Bool {
+        let (a, b) = vertical ? (Int(q.minY * CGFloat(height)), Int(q.maxY * CGFloat(height))) : (Int(q.minX * CGFloat(width)), Int(q.maxX * CGFloat(width)))
+        let k = Int(at * CGFloat(vertical ? width : height)), reach = max(width, height) / 90
+        // Not counting the ends, which lie in the panel's own frame.
+        return (k - reach...k + reach).contains { plain($0, a + 6, b - 6, vertical: vertical, share: 0.9) != 0 }
+    }
+
+    /// Whether a strip of plain black or white runs along every side of a rectangle, just outside it.
+    func hasGutter(round q: CGRect) -> Bool {
+        let x0 = Int(q.minX * CGFloat(width)), x1 = Int(q.maxX * CGFloat(width)), y0 = Int(q.minY * CGFloat(height)), y1 = Int(q.maxY * CGFloat(height))
+        let wide = max(width, height) / 180   // more than a drawn outline
+        func side(_ edge: Int, _ step: Int, _ a: Int, _ b: Int, vertical: Bool) -> Bool {
+            var run = 0, last = 0
+            for d in -2...(3 * wide) { let c = plain(edge + step * d, a, b, vertical: vertical); run = c != 0 && c == last ? run + 1 : c != 0 ? 1 : 0; last = c; if run >= wide { return true } }
+            return false
+        }
+        return side(x0, -1, y0, y1, vertical: true) && side(x1, 1, y0, y1, vertical: true) && side(y0, -1, x0, x1, vertical: false) && side(y1, 1, x0, x1, vertical: false)
+    }
+
     /// Whether there is nothing to see in a part of the page: no lines, and no frame round it either.
     func isBlank(_ q: CGRect) -> Bool {
         // The neighbours' frames may run just inside it.
