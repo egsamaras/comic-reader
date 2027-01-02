@@ -32,7 +32,7 @@ THE WAY YOU READ
 • Click a speech balloon to enlarge it
 • Select and copy the text on a page
 • A strip of small pages to jump around in
-• A bookshelf with the comics you read last, and the covers of all those in the folders you choose, grouped by title
+• A bookshelf with the comics you read last, the next one of each series you are reading, and all those in the folders you choose, grouped by title; type to find one
 • The next comic in the folder, ready when you finish this one
 • Thumbnails and previews of comics in Finder
 
