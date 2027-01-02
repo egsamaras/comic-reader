@@ -61,6 +61,7 @@ struct ReaderCommands: Commands {
                 Button("Clear Menu") { model.clearRecents() }.disabled(model.recents.items.isEmpty)
             }
             Divider()
+            Button("Find Comic…") { model.showShelf() }.keyboardShortcut("f").disabled(model.shelf.folders.items.isEmpty)
             Button("Add Folder to Bookshelf…") { model.showShelf(); model.chooseShelfFolder() }
         }
         CommandGroup(replacing: .undoRedo) {

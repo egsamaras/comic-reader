@@ -95,6 +95,38 @@ import ComicFixtures
         #expect(twice.count == 1 && twice[0].comics.map(\.id) == ["/x/Sea 1.cbz", "/y/Sea 1.cbz"])
     }
 
+    private func shelf(_ names: [String]) -> [ShelfTitle] { ShelfTitle.sort([ShelfSection(id: "s", title: "s", comics: names.map { ShelfComic(url: URL(fileURLWithPath: "/s/\($0).cbz"), size: 1, modified: 1) })]) }
+
+    @Test func findsByWhatIsTyped() {
+        let s = ShelfSearch(shelf(["Night Ferry 001 (2012)", "Night Ferry 012 (2012) (Digital) (Scanner)", "Night Ferry 120 (2014)", "Night Ferry - Low Water v02 c04", "The S.E.A. Omnibus (2014)", "Été & Sand 1", "Été & Sand 2", "Sea +100 001", "Sea +100 002"]))
+        func found(_ q: String) -> [[String]] { let r = s.find(q); return [r.titles.map(\.title), r.comics.map(\.title)] }
+        let none: [[String]] = [[], []]
+        #expect(found("") == none && found("  ") == none && found("...") == none && found("scanner") == none)
+        #expect(found("n") == [["Night Ferry"], []] && found("erry") == [["Night Ferry"], []] && found("rr") == none, "two letters begin a word")
+        #expect(found("ferry night") == [["Night Ferry"], []], "in any order")
+        #expect(found("ferry 12") == [[], ["Night Ferry 012 (2012)"]] && found("ferry 012") == found("ferry 12") && found("ferry 1") == [[], ["Night Ferry 001 (2012)"]])
+        #expect(found("2014") == [["The S.E.A. Omnibus (2014)"], ["Night Ferry 120 (2014)"]] && found("201")[1].count == 3)
+        #expect(found("low v2") == [[], ["Night Ferry - Low Water v02 c04"]] && found("water 4") == found("low v2") && found("water v4") == none)
+        #expect(found("the sea") == [["The S.E.A. Omnibus (2014)"], []] && found("ete and") == [["Été & Sand"], []] && found("sea +100") == [["Sea +100"], []])
+        #expect(ShelfSearch().find("x").titles.isEmpty)
+    }
+
+    @Test func nextIsTheOneAfterTheLastFinished() {
+        func next(_ names: [String], _ read: [(String, page: Int, day: Double)]) -> [String] {
+            UpNext.find(in: shelf(names)) { c in read.first { $0.0 == c.title }.map { ComicRecord(lastKnownName: "", page: $0.page, pageName: "", pageCount: 10, fitMode: .page, zoom: 1, lastRead: Date(timeIntervalSince1970: $0.day)) } }.map(\.comic.title)
+        }
+        let ferry = ["Ferry 1", "Ferry 2", "Ferry 10", "Ferry - Low Water 1", "Ferry - Low Water 2", "Ferry - Extra", "Ferry - More"]
+        #expect(next(ferry, []).isEmpty && next(ferry, [("Ferry 1", 4, 1)]).isEmpty, "not while it is still being read")
+        #expect(next(ferry, [("Ferry 1", 9, 1)]) == ["Ferry 2"] && next(ferry, [("Ferry 2", 9, 1)]) == ["Ferry 10"])
+        #expect(next(ferry, [("Ferry 10", 9, 1)]).isEmpty, "the end of its series")
+        #expect(next(ferry, [("Ferry - Extra", 9, 1)]).isEmpty, "nothing says what comes after it")
+        #expect(next(ferry, [("Ferry 1", 9, 1), ("Ferry - Low Water 1", 9, 2)]) == ["Ferry - Low Water 2", "Ferry 2"], "one for each series, the latest first")
+        #expect(next(ferry, [("Ferry 1", 9, 1), ("Ferry 2", 9, 2)]) == ["Ferry 10"] && next(ferry, [("Ferry 1", 9, 3), ("Ferry 2", 9, 2)]) == ["Ferry 10"], "read again, it goes on past what is finished")
+        #expect(next(ferry, [("Ferry 1", 9, 1), ("Ferry 2", 3, 2)]).isEmpty)
+        #expect(next(["Lamps - Book 01 (2009)", "Lamps - Book 02 (2010)"], [("Lamps - Book 01 (2009)", 9, 1)]) == ["Lamps - Book 02 (2010)"])
+        #expect(next(["Sea 1 (A)", "Sea 1 (B)", "Sea 2"], [("Sea 1", 9, 1)]) == ["Sea 2"], "not the same one in another file")
+    }
+
     @Test func arrowsMoveThroughRowsAndSections() {
         // A row of 3, nothing, then 8 in rows of 5.
         let g = ShelfGrid([(3, 3), (0, 5), (8, 5)])

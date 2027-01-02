@@ -14,10 +14,11 @@ struct ShelfView: View {
             if shelf.folders.items.isEmpty, shelf.lastRead.isEmpty { empty }
             else {
                 // The whole shelf stays underneath, so that it is where it was on the way back.
-                let inside = shelf.inside
+                let inside = shelf.inside, isWhole = inside == nil && !isSearching
                 ZStack {
-                    wholeShelf.opacity(inside == nil ? 1 : 0).allowsHitTesting(inside == nil).accessibilityHidden(inside != nil)
-                    if let inside { comics(of: inside).id(inside.id) }
+                    wholeShelf(isInFront: isWhole).opacity(isWhole ? 1 : 0).allowsHitTesting(isWhole).accessibilityHidden(!isWhole)
+                    if let inside { comics(of: inside).id(inside.id).opacity(isSearching ? 0 : 1).allowsHitTesting(!isSearching).accessibilityHidden(isSearching) }
+                    if isSearching { found }
                 }
             }
         }
@@ -26,11 +27,13 @@ struct ShelfView: View {
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { shelf.columns = Self.columns(in: $0) }
     }
 
+    private var isSearching: Bool { !shelf.search.isEmpty }
+
     static func columns(in width: CGFloat) -> Int { max(1, Int((width - 2 * edge + gap) / (cover.width + gap))) }
 
     private var header: some View {
         HStack(spacing: 14) {
-            if let t = shelf.inside {
+            if let t = shelf.inside, !isSearching {
                 Button { shelf.closeTitle() } label: { Label("Bookshelf", systemImage: "chevron.left") }.help("All comics (Esc)")
                 Text(t.title).font(.title2.bold()).lineLimit(1).truncationMode(.middle)
                 Text("\(t.comics.count) comics").foregroundStyle(.secondary).monospacedDigit().fixedSize()
@@ -39,18 +42,40 @@ struct ShelfView: View {
                 ProgressView().controlSize(.small)
                 Text("Making covers, \(shelf.toDo) to go").font(.callout).foregroundStyle(.secondary).monospacedDigit()
             }
-            Spacer()
+            Spacer(minLength: 0)
             if !shelf.folders.items.isEmpty {
+                searchField
                 Menu("Folders") {
                     Button("Add Folder…") { model.chooseShelfFolder() }
                     Divider()
                     ForEach(shelf.folders.items, id: \.path) { f in Button("Take “\(f.name)” Off the Shelf") { shelf.remove(f) }.help(f.path) }
                 }.fixedSize()
             }
-            if let c = model.comic { Button("Back to “\(Self.brief(ShelfComic.shortTitle(c.title)))”") { model.closeShelf() }.lineLimit(1).truncationMode(.middle).layoutPriority(-1) }
+            if let c = model.comic {
+                ViewThatFits(in: .horizontal) {
+                    Button("Back to “\(Self.brief(ShelfComic.shortTitle(c.title)))”") { model.closeShelf() }.fixedSize()
+                    Button("Back") { model.closeShelf() }.fixedSize()
+                }.help("Back to the comic (⌘B)")
+            }
         }
         .focusable(false)
         .padding(.horizontal, Self.edge).padding(.vertical, 12)
+    }
+
+    /// Shows what is typed. There is nothing to click first: whatever is typed on the shelf goes here.
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            if isSearching {
+                HStack(spacing: 1) { Text(shelf.search).lineLimit(1).truncationMode(.head); Rectangle().fill(Color.accentColor).frame(width: 2, height: 15) }
+                Spacer(minLength: 0)
+                Button { shelf.endSearch() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary).help("Clear (Esc)").accessibilityLabel("Clear the search")
+            } else { Text("Type to find a comic").foregroundStyle(.secondary).lineLimit(1); Spacer(minLength: 0) }
+        }
+        .padding(.horizontal, 9).frame(minWidth: 90, idealWidth: 210, maxWidth: 210, minHeight: 26)
+        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+        .overlay { RoundedRectangle(cornerRadius: 7).stroke(isSearching ? Color.accentColor : .white.opacity(0.12)) }
+        .accessibilityElement(children: .contain).accessibilityLabel("Find a comic").accessibilityValue(shelf.search)
     }
 
     /// A long title without its middle, as the end often has the issue number.
@@ -70,13 +95,23 @@ struct ShelfView: View {
         .padding(30).frame(maxWidth: .infinity, maxHeight: shelf.lastRead.isEmpty ? .infinity : nil)
     }
 
-    private var wholeShelf: some View {
-        scrolling(isInFront: shelf.inside == nil) {
+    private var found: some View {
+        scrolling(isInFront: true) {
+            let r = shelf.results
+            if !r.titles.isEmpty { section(0, "Titles", r.titles.count, r.titles.map(Shelf.Item.init), isInFront: true) }
+            if !r.comics.isEmpty { section(1, "Comics", r.comics.count, r.comics.map(Shelf.Item.comic), isInFront: true) }
+            if r.titles.isEmpty, r.comics.isEmpty { Text("No comic is called “\(shelf.search)”.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(40) }
+        }
+    }
+
+    private func wholeShelf(isInFront: Bool) -> some View {
+        scrolling(isInFront: isInFront) {
             ForEach(shelf.missing, id: \.path) { f in
                 Label("“\(f.name)” cannot be read. It may be on a disk that is not connected, or macOS may not be letting \(Prefs.appName) look in it.", systemImage: "exclamationmark.triangle").foregroundStyle(.secondary).padding(.horizontal, Self.edge)
             }
-            if !shelf.lastRead.isEmpty { section(0, "Last Read", nil, shelf.lastRead.map(Shelf.Item.comic), isInFront: shelf.inside == nil) }
-            if !shelf.titles.isEmpty { section(1, "All Comics", shelf.titles.reduce(0) { $0 + $1.comics.count }, shelf.titles.map(Shelf.Item.init), isInFront: shelf.inside == nil) }
+            if !shelf.upNext.isEmpty { section(0, "Up Next", nil, shelf.upNext.map(Shelf.Item.comic), isInFront: isInFront) }
+            if !shelf.lastRead.isEmpty { section(1, "Last Read", nil, shelf.lastRead.map(Shelf.Item.comic), isInFront: isInFront) }
+            if !shelf.titles.isEmpty { section(2, "All Comics", shelf.titles.reduce(0) { $0 + $1.comics.count }, shelf.titles.map(Shelf.Item.init), isInFront: isInFront) }
             if shelf.folders.items.isEmpty { empty }
             else if shelf.isLooking { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40) }
             else if shelf.titles.isEmpty, shelf.missing.isEmpty { Text("There are no .cbz, .cbr or .cb7 files in \(shelf.folders.items.count == 1 ? "this folder" : "these folders").").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(40) }
@@ -84,8 +119,8 @@ struct ShelfView: View {
     }
 
     private func comics(of t: ShelfTitle) -> some View {
-        scrolling(isInFront: true) {
-            ForEach(Array(t.sections.enumerated()), id: \.element.id) { n, s in section(n, t.sections.count > 1 ? s.title : nil, s.comics.count, s.comics.map(Shelf.Item.comic), isInFront: true) }
+        scrolling(isInFront: !isSearching) {
+            ForEach(Array(t.sections.enumerated()), id: \.element.id) { n, s in section(n, t.sections.count > 1 ? s.title : nil, s.comics.count, s.comics.map(Shelf.Item.comic), isInFront: !isSearching) }
         }
     }
 
@@ -148,7 +183,7 @@ private struct ShelfCell: View {
             VStack(spacing: 7) {
                 cover.frame(width: ShelfView.cover.width, height: ShelfView.cover.height, alignment: .bottom)
                 VStack(spacing: 2) {
-                    Text(name).font(.callout).lineLimit(2).truncationMode(.middle).multilineTextAlignment(.center)
+                    Text(name).font(.callout).lineLimit(2).truncationMode(.middle).minimumScaleFactor(0.8).multilineTextAlignment(.center)
                     Text(state).font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }.frame(height: 52, alignment: .top)
             }

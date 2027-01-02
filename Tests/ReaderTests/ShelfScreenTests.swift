@@ -41,15 +41,16 @@ extension ReaderTests {
         try await shelve(); key("b"); model.shelf.columns = 2
         try await wait("the row") { !model.shelf.lastRead.isEmpty }
         for k in ["d", "r", "p", "c", "2", "e", "t"] { key(k) }
+        #expect(model.shelf.search == "drpc2et"); key("\u{1b}"); #expect(model.shelf.search.isEmpty && model.shelf.isVisible)
         #expect(model.page == 1 && !model.double && !model.panelMode && model.rotation == .none && !model.isPlaying && model.edit == nil)
         #expect(view.hitTest(CGPoint(x: 400, y: 300)) == nil)
-        key(right); #expect(chosen == "A 2" && model.shelf.selected == .init(0, 0))
-        key(right); #expect(chosen == "A (2)" && model.shelf.selected == .init(1, 0))
+        key(right); #expect(chosen == "A 2" && model.shelf.selected == .init(1, 0))
+        key(right); #expect(chosen == "A (2)" && model.shelf.selected == .init(2, 0))
         key(right); #expect(chosen == "A (2)", "the end of the shelf")
         key("\r"); #expect(model.shelf.inside?.title == "A" && chosen == "A 2" && model.shelf.isVisible, "the comics of this title, at the one to go on with")
         key("\u{1b}"); #expect(model.shelf.inside == nil && chosen == "A (2)" && model.shelf.isVisible, "one step back")
         key("\r"); key(right); #expect(chosen == "A 10")
-        key("b"); #expect(!model.shelf.isVisible && model.page == 1 && model.comic?.title == "A 2")
+        model.toggleShelf(); #expect(!model.shelf.isVisible && model.page == 1 && model.comic?.title == "A 2")
         key("b"); key("\r")
         try await wait("the other comic") { model.comic?.title == "A 10" }
         #expect(!model.shelf.isVisible && model.page == 0)
@@ -116,7 +117,7 @@ extension ReaderTests {
         #expect(next.shelf.isVisible && next.comic == nil)
         try await wait("the last read") { next.shelf.lastRead.count == 10 && next.shelf.toDo == 0 }
         #expect(next.shelf.lastRead.map(\.title) == ["Lamp 13"] + (2...11).reversed().map { "Lamp \($0)" }.prefix(9))
-        #expect(next.shelf.selected == .init(0, 0) && next.shelf.titles.isEmpty, "Return goes on with the latest")
+        #expect(next.shelf.selected == .init(1, 0) && next.shelf.titles.isEmpty, "Return goes on with the latest")
         guard case .comic(let c)? = next.shelf.selected.flatMap(next.shelf.item) else { Issue.record("no comic chosen"); return }
         next.openFromShelf(c)
         try await wait("the page it was on") { next.comic?.title == "Lamp 13" && next.page == 1 }
@@ -125,6 +126,49 @@ extension ReaderTests {
         try await wait("the shelf") { !next.shelf.titles.isEmpty }
         #expect(next.shelf.lastRead.count == 10 && Set(next.shelf.lastRead.map(\.id)).count == 10, "no comic twice, now that they are on the shelf too")
         for f in next.shelf.folders.items { next.shelf.remove(f) }
+    }
+
+    @Test func typingFindsAComic() async throws {
+        defer { clear() }
+        try await open(); key(right)
+        try await shelve([("Night Ferry 001.cbz", 2), ("Night Ferry 012.cbz", 3), ("The Boats 1.cbz", 2), ("Lone Ferry (2014).cbz", 2)])
+        key("b"); try await wait("the row") { !model.shelf.lastRead.isEmpty }
+        key(right); #expect(chosen == "A 2")
+        func type(_ s: String) { for c in s { key(String(c)) } }
+        func found() -> [[String]] { [model.shelf.results.titles.map(\.title), model.shelf.results.comics.map(\.title)] }
+        type("bo"); #expect(model.shelf.isVisible && model.shelf.search == "bo" && found() == [["The Boats 1"], []] && chosen == "The Boats 1", "B and F are letters here")
+        key("\u{7f}"); key("\u{7f}"); #expect(model.shelf.search.isEmpty && chosen == "A 2", "as it was before")
+        type("FERRY"); #expect(found() == [["Lone Ferry (2014)", "Night Ferry"], []] && chosen == "Lone Ferry (2014)")
+        key(right); #expect(chosen == "Night Ferry (2)"); key("\r")
+        #expect(model.shelf.inside?.title == "Night Ferry" && model.shelf.search.isEmpty && chosen == "Night Ferry 001")
+        type("ferry 12"); #expect(found() == [[], ["Night Ferry 012"]] && chosen == "Night Ferry 012", "a space is a space while typing")
+        key("\u{1b}"); #expect(model.shelf.inside?.title == "Night Ferry" && chosen == "Night Ferry 001")
+        type("zzz"); #expect(found() == [[], []] && chosen == nil); key("\r"); key(right); #expect(model.shelf.isVisible)
+        key("\u{7f}", .option); #expect(model.shelf.search.isEmpty)
+        type("night 12"); key("\r")
+        try await wait("the comic") { model.comic?.title == "Night Ferry 012" }
+        key("b"); #expect(model.shelf.search.isEmpty && model.shelf.isVisible)
+        for odd in ["\t", "\u{3}", String(UnicodeScalar(NSF5FunctionKey)!)] { key(odd) }
+        key("x", .command); key("?"); #expect(model.shelf.search.isEmpty && model.helpVisible)
+        type("a"); #expect(model.shelf.search.isEmpty, "not behind the list of keys"); key("?"); #expect(!model.helpVisible)
+    }
+
+    @Test func theNextOneOfASeriesComesUp() async throws {
+        defer { clear() }
+        try await open("A 2.cbz"); key(end)
+        try await shelve([("B 1.cbz", 2), ("B 2.cbz", 3), ("B 3.cbz", 4)])
+        model.shelf.selectFirst(); model.showShelf()
+        try await wait("the next one") { model.shelf.upNext.map(\.title) == ["A 10"] }
+        try await wait("the choice") { chosen == "A 10" }
+        #expect(model.shelf.selected == .init(0, 0) && model.shelf.lastRead.map(\.title) == ["A 2"])
+        key("\r"); try await wait("it opens") { model.comic?.title == "A 10" }
+        key(right); key("b")
+        try await wait("it is being read") { model.shelf.upNext.isEmpty && model.shelf.lastRead.map(\.title) == ["A 10", "A 2"] }
+        try await open("B 1.cbz"); key(end); key("b")
+        try await wait("only the other series") { model.shelf.upNext.map(\.title) == ["B 2"] }
+        try await open("A 10.cbz"); key(right); key("b"); model.shelf.selectFirst(); model.shelf.refresh()
+        try await wait("what was open last is chosen") { model.shelf.lastRead.first?.title == "A 10" && chosen == "A 10" }
+        #expect(model.shelf.upNext.map(\.title) == ["B 2"] && model.shelf.selected == .init(1, 0))
     }
 
     @Test func columnsFillTheWindow() {
@@ -155,6 +199,11 @@ extension ReaderTests {
         try await draw("start")
         for _ in 0..<5 { model.shelf.select(.down) }
         try await draw("further down")
+        if let typed = env["TYPE"] {
+            let s = Date(); model.shelf.find(typed); print("SHELF \"\(typed)\" found \(model.shelf.results.titles.map(\.title)) and \(model.shelf.results.comics.count) comics in \(String(format: "%.4f", Date().timeIntervalSince(s))) s: \(model.shelf.results.comics.prefix(5).map(\.title))")
+            try await draw("search"); model.shelf.endSearch()
+        }
+        print("SHELF up next: \(model.shelf.upNext.map(\.title))")
         if let t = model.shelf.titles.first(where: { $0.title == env["INSIDE"] }) {
             model.shelf.open(t); try await draw("inside")
             for _ in 0..<9 { model.shelf.select(.down) }
@@ -179,6 +228,7 @@ extension ReaderTests {
         try await shelve([("The Lamp Keeper and the Very Long Night of the Storm - Part 12 (2019) (Digital) (Scanner).cbz", 4), ("Series/Night Ferry 01 (of 5).cbz", 5), ("Series/Night Ferry 02 (of 5).cbz", 7)])
         key("b"); key(right); try await wait("row") { !model.shelf.lastRead.isEmpty }
         try await picture("shelf wide", 1100); try await picture("shelf narrow", 520)
+        model.shelf.find("ferry 2"); try await picture("shelf search", 1100); try await picture("shelf search narrow", 520); model.shelf.endSearch()
         // The row changes while it is on screen: the comic that was first moves along, with its cover.
         let host = NSHostingView(rootView: ReaderView(model: model)), win = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1100, height: 760), styleMask: [.titled], backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false; win.contentView = host; win.appearance = NSAppearance(named: .darkAqua); host.layoutSubtreeIfNeeded()

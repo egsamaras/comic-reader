@@ -302,7 +302,7 @@ private struct HelpCard: View {
     private var rows: [(String, String)] { [
         (rightToLeft ? "←  →" : "→  ←", "Next, previous page (also swipe sideways)"), ("Space  ⇧Space", "Scroll down or up, then turn the page"),
         ("Home  End", "First, last page (fn ← and fn → on a MacBook)"), ("G", "Go to page"),
-        ("B", "Bookshelf, and back to the comic (there: arrows, Return to open, Esc to go back)"),
+        ("B", "Bookshelf (there: type to find a comic, arrows and Return to open, Esc to go back)"),
         ("P", "Panel mode: \(rightToLeft ? "← →" : "→ ←") then step through panels (fn ↑ ↓ still turn pages)"), ("Z", "In panel mode, whole page and back (also pinch out and in)"), ("E", "Edit this page's panels"),
         ("C", "Play; any key, click or swipe pauses"), (",  .", "While playing, slower and faster"),
         ("D", "Two pages side by side"), ("S", "Shift the pairs by one page, when the wrong pages face each other"),

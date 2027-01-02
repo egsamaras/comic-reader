@@ -11,6 +11,11 @@ final class Shelf {
     private(set) var titles: [ShelfTitle] = []
     /// The title whose comics are shown instead of the whole shelf.
     private var openTitle: ShelfTitle.ID?
+    /// What has been typed to find a comic. Nothing else is shown while it is not empty.
+    private(set) var search = ""
+    private(set) var results: (titles: [ShelfTitle], comics: [ShelfComic]) = ([], [])
+    /// The comics that follow on those finished last.
+    private(set) var upNext: [ShelfComic] = []
     /// The comics started last, the latest first, wherever they are.
     private(set) var lastRead: [ShelfComic] = []
     /// True until the folders have been read for the first time.
@@ -36,6 +41,9 @@ final class Shelf {
     @ObservationIgnored var recents: () -> [RecentList.Item] = { [] }
     /// At the start the first comic is chosen, so that Return goes on reading.
     @ObservationIgnored private var choosesFirst = false
+    @ObservationIgnored private var finder = ShelfSearch()
+    /// What was chosen before the search.
+    @ObservationIgnored private var chosenBefore: (item: Item, section: Int)?
     static let mostLastRead = 10
 
     init(progress: ProgressStore) {
@@ -62,7 +70,7 @@ final class Shelf {
 
     private struct Found: Sendable {
         var scopes: [FileScope] = [], missing: [AllowedFolders.Item] = [], titles: [ShelfTitle] = [], others: [(comic: ShelfComic, scope: FileScope)] = []
-        var entries: [String: ShelfEntry] = [:], records: [String: ComicRecord] = [:], unknown: [ShelfComic] = []
+        var entries: [String: ShelfEntry] = [:], records: [String: ComicRecord] = [:], unknown: [ShelfComic] = [], finder = ShelfSearch()
     }
 
     func refresh() {
@@ -79,7 +87,7 @@ final class Shelf {
             self.store = store
             let was = chosen   // before anything moves
             scopes = found.scopes; others = found.others; missing = found.missing; entries = found.entries; records = found.records
-            if titles != found.titles { titles = found.titles }
+            if titles != found.titles { titles = found.titles; finder = found.finder; results = finder.find(search) }
             isLooking = false; toDo = found.unknown.count
             arrange(keeping: was)
             await makeCovers(found.unknown, store)
@@ -97,7 +105,7 @@ final class Shelf {
             f.scopes.append(scope)
             folders += sections.filter { seen.insert($0.id).inserted }   // one chosen folder can be inside another
         }
-        f.titles = ShelfTitle.sort(folders)
+        f.titles = ShelfTitle.sort(folders); f.finder = ShelfSearch(f.titles)
         let shelved = folders.flatMap(\.comics), known = Set(shelved.map(\.id))
         f.others = recents.compactMap { r in
             guard !known.contains(r.path), let scope = RecentList.locate(r), !known.contains(scope.url.path) else { return nil }
@@ -132,14 +140,20 @@ final class Shelf {
         }
     }
 
-    /// Works out the "Last Read" row, keeping whatever is selected.
-    private func arrange(keeping was: (item: Item, inFirst: Bool)?) {
+    /// Works out the "Up Next" and "Last Read" rows, keeping whatever is selected.
+    private func arrange(keeping was: (item: Item, section: Int)?) {
         if inside == nil { openTitle = nil }
         var seen: Set<String> = []
         lastRead = Array((titles.flatMap(\.comics) + others.map(\.comic)).compactMap { c in record(c).flatMap { $0.isStarted ? (c, $0.lastRead) : nil } }
             .sorted { $0.1 > $1.1 }.filter { seen.insert(entries[$0.0.id]?.key ?? $0.0.id).inserted }.map(\.0).prefix(Self.mostLastRead))
-        if let was { selected = place(of: was.item.id, inFirst: was.inFirst) }
-        else if choosesFirst, selected == nil, !lastRead.isEmpty { selected = .init(0, 0); choosesFirst = false }
+        let next = UpNext.find(in: titles, record: record).filter { n in !lastRead.contains { $0.id == n.comic.id } }
+        upNext = next.prefix(Self.mostLastRead).map(\.comic)
+        if let was { selected = place(of: was.item.id, near: was.section) }
+        else if !search.isEmpty { selected = ShelfGrid(rows.map { ($0.count, columns) }).first }   // typed before the folders had been read
+        else if choosesFirst, selected == nil, let last = lastRead.first.flatMap(record) {
+            // The comic that was open last, or the one after it if that is finished.
+            selected = .init(next.first.map { $0.since >= last.lastRead } == true ? 0 : 1, 0); choosesFirst = false
+        }
     }
 
     // MARK: What the screen shows
@@ -154,13 +168,16 @@ final class Shelf {
     func record(_ c: ShelfComic) -> ComicRecord? { entries[c.id]?.key.flatMap { records[$0] } }
     /// The title that is open, if one is.
     var inside: ShelfTitle? { openTitle.flatMap { id in titles.first { $0.id == id && $0.comics.count > 1 } } }
-    /// On the whole shelf the first row is always "Last Read", even when empty.
-    private var rows: [[Item]] { inside.map { $0.sections.map { $0.comics.map(Item.comic) } } ?? [lastRead.map(Item.comic), titles.map(Item.init)] }
+    /// On the whole shelf the first rows are always "Up Next" and "Last Read", even when empty.
+    private var rows: [[Item]] {
+        if !search.isEmpty { return [results.titles.map(Item.init), results.comics.map(Item.comic)] }
+        return inside.map { $0.sections.map { $0.comics.map(Item.comic) } } ?? [upNext.map(Item.comic), lastRead.map(Item.comic), titles.map(Item.init)]
+    }
     func item(_ p: ShelfGrid.Place) -> Item? { let r = rows; return r.indices.contains(p.section) && r[p.section].indices.contains(p.item) ? r[p.section][p.item] : nil }
-    private var chosen: (item: Item, inFirst: Bool)? { selected.flatMap { p in item(p).map { ($0, p.section == 0) } } }
-    private func place(of id: String, inFirst: Bool) -> ShelfGrid.Place? {
-        let all = rows.enumerated().compactMap { s, r in r.firstIndex { $0.id == id }.map { ShelfGrid.Place(s, $0) } }
-        return inFirst ? all.first : all.last
+    private var chosen: (item: Item, section: Int)? { selected.flatMap { p in item(p).map { ($0, p.section) } } }
+    /// A comic can be in two rows. The one nearest to where it was counts.
+    private func place(of id: String, near section: Int) -> ShelfGrid.Place? {
+        rows.enumerated().compactMap { s, r in r.firstIndex { $0.id == id }.map { ShelfGrid.Place(s, $0) } }.min { abs($0.section - section) < abs($1.section - section) }
     }
     func select(_ move: ShelfGrid.Move) {
         choosesFirst = false
@@ -171,15 +188,38 @@ final class Shelf {
 
     /// Shows the comics of one title, and chooses the one to read next.
     func open(_ t: ShelfTitle) {
+        endSearch()
         openTitle = t.id
         let all = t.comics, next = all.first { record($0)?.isUnderWay == true } ?? all.first { record($0)?.isFinished != true } ?? all.first
-        selected = next.flatMap { place(of: $0.id, inFirst: false) }
+        selected = next.flatMap { place(of: $0.id, near: 0) }
     }
     /// Back to the whole shelf. False when it is already shown.
     @discardableResult func closeTitle() -> Bool {
         guard let t = inside else { return false }
         openTitle = nil
-        selected = place(of: Item(t).id, inFirst: false)
+        selected = place(of: Item(t).id, near: 2)
+        return true
+    }
+
+    // MARK: Searching
+
+    /// Looks for what is typed in the names of all comics, and chooses the first that fits.
+    func find(_ typed: String) {
+        let typed = String(typed.drop { $0.isWhitespace }.prefix(60))
+        guard typed != search else { return }
+        if typed.isEmpty { endSearch(); return }
+        if search.isEmpty { chosenBefore = chosen }
+        choosesFirst = false
+        search = typed
+        results = finder.find(typed)
+        selected = ShelfGrid(rows.map { ($0.count, columns) }).first
+    }
+    /// Back to what was shown before. False when nothing was typed.
+    @discardableResult func endSearch() -> Bool {
+        guard !search.isEmpty else { return false }
+        search = ""; results = ([], [])
+        selected = chosenBefore.flatMap { place(of: $0.item.id, near: $0.section) }
+        chosenBefore = nil
         return true
     }
 
@@ -203,6 +243,7 @@ extension ReaderModel {
         pause()
         if edit != nil { toggleEdit() }
         offer = nil; goToText = nil; helpVisible = false
+        shelf.endSearch()
         shelf.isVisible = true
         shelf.refresh()
         pageView?.place(); pageView?.takeKeys()

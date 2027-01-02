@@ -786,7 +786,8 @@ final class PageView: NSView {
 
     override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        guard mods.isDisjoint(with: [.command, .control, .option]) else { return super.keyDown(with: event) }
+        // With Option, letters such as "é" are typed, which the bookshelf can use.
+        guard mods.isDisjoint(with: model.shelf.isVisible ? [.command, .control] : [.command, .control, .option]) else { return super.keyDown(with: event) }
         let shift = mods.contains(.shift)
         // Holding a key down stops at the end of a comic instead of running on into the next one.
         if event.isARepeat, model.offer != nil || keyIsSpent { return }
@@ -867,14 +868,16 @@ final class PageView: NSView {
         case .carriageReturn, .enter: if model.message != nil { model.message = nil } else { open() }; return true
         default: break
         }
-        switch event.charactersIgnoringModifiers?.lowercased() {
-        case " ": open()
-        case "b": model.closeShelf()
+        switch event.characters {
+        case " " where shelf.search.isEmpty: open()
+        case "?" where shelf.search.isEmpty: model.helpVisible.toggle()
+        case "\u{7f}": if !shelf.search.isEmpty { shelf.find(event.modifierFlags.contains(.option) ? "" : String(shelf.search.dropLast())) }
         case "\u{1b}":
             if model.message != nil { model.message = nil } else if model.helpVisible { model.helpVisible = false }
-            else if shelf.closeTitle() {} else if model.comic != nil { model.closeShelf() } else if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
-        case "f": if !event.isARepeat { window?.toggleFullScreen(nil) }
-        case "?", "/": model.helpVisible.toggle()
+            else if shelf.endSearch() || shelf.closeTitle() {} else if model.comic != nil { model.closeShelf() } else if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
+        // Whatever else is typed looks for a comic.
+        case let typed? where !typed.isEmpty && typed.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }:
+            if !model.helpVisible, model.message == nil, !shelf.folders.items.isEmpty { shelf.find(shelf.search + typed) }
         default: return false
         }
         return true
