@@ -75,10 +75,11 @@ extension PanelModeTests {
         UserDefaults.standard.set(true, forKey: Prefs.panelAnimation); defer { UserDefaults.standard.set(false, forKey: Prefs.panelAnimation) }
         try await playRobots()
         for _ in 0..<1000 where model.playback.depths.count < 2 || model.playback.isSplitting { model.tick(0); try await Task.sleep(for: .milliseconds(10)) }
-        model.tick(200)   // on to the second panel, which has no lettering: 3.2 seconds
+        model.tick(200)   // on to the second panel, which has no lettering
+        let stays = model.playback.planned
         let r = try #require(view.relief), start = Date()
         var last = start, seen: [(at: TimeInterval, zoom: CGFloat, shows: Float)] = [], left: TimeInterval?, frames = 0
-        while Date().timeIntervalSince(start) < 4.4 {
+        while Date().timeIntervalSince(start) < stays + 1.2 {
             try await Task.sleep(for: .milliseconds(50))
             let t = Date().timeIntervalSince(start)
             model.tick(Date().timeIntervalSince(last))

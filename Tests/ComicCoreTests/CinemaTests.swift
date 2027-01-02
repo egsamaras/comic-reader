@@ -47,27 +47,54 @@ struct CinemaTests {
     @Test func followingIsNeverFast() {
         for s in [1.0, 2, 4, 8, 30] {
             let (a, b) = shots(1140, 300, seconds: s)
-            #expect((a.minX - b.minX) / s <= 1140 / 10 + 0.01)
+            #expect((a.minX - b.minX) / s <= 1140 / 12 + 0.01)
         }
     }
 
-    /// Lettering that will leave the window is given its reading time first, and lettering not yet in it gets its time at the end.
-    @Test func theViewWaitsForLetteringBeforeItMovesOn() {
-        func line(_ y: CGFloat, _ words: Int) -> PageWords.Line { .init(place: CGRect(x: 0.2, y: y, width: 0.6, height: 0.05), words: words) }
-        func take(_ lines: [PageWords.Line], sideways: Bool = false, rtl: Bool = false) -> Cinema.Take {
-            let lines = sideways ? lines.map { .init(place: CGRect(x: $0.place.minY, y: 0.3, width: 0.05, height: 0.3), words: $0.words) } : lines
-            let seconds = Cinema.dwell(words: lines.map(\.words).reduce(0, +), wholePage: false, pace: 1)
-            return Cinema.take(panel: sideways ? CGSize(width: 1140, height: 300) : CGSize(width: 300, height: 760), view: view, wholePage: false, rightToLeft: rtl, seconds: seconds, lines: lines)
-        }
-        let top = take([line(0.05, 14)]), bottom = take([line(0.9, 14)]), middle = take([line(0.5, 14)]), both = take([line(0.05, 14), line(0.9, 28)])
-        #expect(near(top.holdFirst, 5) && top.holdLast == 0)
-        #expect(bottom.holdFirst == 0 && near(bottom.holdLast, 5))
-        #expect(middle.holdFirst == 0 && middle.holdLast == 0, "always in view, so nothing to wait for")
-        #expect(near(both.holdFirst, 5) && near(both.holdLast, 10))
-        #expect(top.to.y < top.from.y, "then it does move on")
-        #expect(near(take([line(0.05, 14)], sideways: true).holdFirst, 5))
-        #expect(near(take([line(0.05, 14)], sideways: true, rtl: true).holdLast, 5), "in manga the left end comes last")
-        #expect(near(take([line(0.9, 14)], sideways: true, rtl: true).holdFirst, 5))
+    private func line(_ y: CGFloat, _ words: Int, height: CGFloat = 0.03) -> PageWords.Line { .init(place: CGRect(x: 0.2, y: y, width: 0.6, height: height), words: words) }
+    /// A tall panel, or a wide one with the same lettering along it, for as long as it would stay.
+    private func long(_ lines: [PageWords.Line], sideways: Bool = false, rtl: Bool = false) -> (take: Cinema.Take, seconds: Double) {
+        let lines = sideways ? lines.map { .init(place: CGRect(x: $0.place.minY, y: 0.3, width: $0.place.height, height: 0.3), words: $0.words) } : lines
+        let panel = sideways ? CGSize(width: 1140, height: 300) : CGSize(width: 300, height: 760)
+        let seconds = Cinema.dwell(words: lines.map(\.words).reduce(0, +), wholePage: false, followed: Cinema.isFollowed(panel: panel, view: view), pace: 1)
+        return (Cinema.take(panel: panel, view: view, wholePage: false, rightToLeft: rtl, seconds: seconds, lines: lines), seconds)
+    }
+
+    /// Nobody can read while the view moves, so all lettering gets its time before it sets off or after it has come to rest.
+    @Test func theViewOnlyMovesWhenNobodyIsReading() {
+        let top = long([line(0.05, 14)]).take, bottom = long([line(0.9, 14)]).take, middle = long([line(0.5, 14)]).take, both = long([line(0.05, 14), line(0.9, 28)]).take
+        #expect(near(top.holdFirst, 5.4) && top.holdLast == 0 && top.to.y < top.from.y, "then it does move on")
+        #expect(bottom.holdFirst == 0 && near(bottom.holdLast, 5.4))
+        #expect(near(middle.holdFirst, 5.4) && middle.holdLast == 0, "already in the window, so read first")
+        #expect(near(both.holdFirst, 5.4) && near(both.holdLast, 10.4))
+        #expect(near(long([line(0.05, 14)], sideways: true).take.holdFirst, 5.4))
+        #expect(near(long([line(0.05, 14)], sideways: true, rtl: true).take.holdLast, 5.4), "in manga the left end comes last")
+        #expect(near(long([line(0.9, 14)], sideways: true, rtl: true).take.holdFirst, 5.4))
+    }
+
+    /// The sign on a tall panel that showed the trouble: three of its four lines fitted in the window at first.
+    @Test func aBalloonIsNotSplitBetweenTheTwo() {
+        let sign = [line(0.588, 1, height: 0.049), line(0.638, 3, height: 0.033), line(0.661, 1, height: 0.043), line(0.681, 2, height: 0.062)], t = long(sign).take
+        #expect(t.holdFirst == 0 && near(t.holdLast, 7 * Cinema.perWord + Cinema.settle), "\(t)")
+        #expect(near(long(sign, sideways: true).take.holdLast, 7 * Cinema.perWord + Cinema.settle))
+    }
+
+    /// Wherever the lettering is, every line of it is in the window while the view is still.
+    @Test func noLineIsCutWhereItIsRead() {
+        let window = CGRect(origin: .zero, size: view).insetBy(dx: -0.5, dy: -0.5)
+        for rtl in [false, true] { for (from, to) in [(0.05, 0.3), (0.2, 0.75), (0.3, 0.9), (0.02, 0.97), (0.4, 0.5), (0.7, 0.99)] as [(CGFloat, CGFloat)] {
+            let caption = PageWords.Line(place: CGRect(x: from, y: 0.1, width: to - from, height: 0.08), words: 12), panel = CGSize(width: 1140, height: 300)
+            let t = Cinema.take(panel: panel, view: view, wholePage: false, rightToLeft: rtl, seconds: 8.3, lines: [caption])
+            let on = CGRect(x: 30 + caption.place.minX * 1140, y: 250 + 0.1 * 300, width: caption.place.width * 1140, height: 24)
+            let first = t.from.apply(on, in: view), last = t.to.apply(on, in: view)
+            if t.from.zoom == 1 { #expect(window.contains(first) && window.contains(last) && t.to.zoom <= 1.05, "too wide to follow: all of it stays in view") }
+            else { #expect(t.holdFirst > 4 && window.contains(first) || t.holdLast > 4 && window.contains(last), "\(from) to \(to): \(t)") }
+        } }
+    }
+
+    @Test func aLongPanelStaysLonger() {
+        #expect(Cinema.dwell(words: 0, wholePage: false, followed: true, pace: 1) == 4)
+        #expect(Cinema.isFollowed(panel: CGSize(width: 300, height: 760), view: view) && !Cinema.isFollowed(panel: CGSize(width: 1140, height: 700), view: view) && !Cinema.isFollowed(panel: .zero, view: view))
     }
 
     @Test func aPanelTheShapeOfTheWindowStaysWholeThroughout() {

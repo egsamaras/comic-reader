@@ -163,6 +163,7 @@ import ComicFixtures
     }
 
     /// Plays the first pages with the clock turned fast, and says how long each step would have stayed.
+    /// PAGES=<n> stops before that page; START=<n> begins there and lists the lettering too.
     @Test(arguments: comics) func playsARealComic(_ path: String) async throws {
         Prefs.register()
         let file = URL(fileURLWithPath: path), before = try FileManager.default.attributesOfItem(atPath: path)
@@ -171,16 +172,17 @@ import ComicFixtures
         let data = FileManager.default.temporaryDirectory.appendingPathComponent("real-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: data) }
         let model = ReaderModel(store: ProgressStore(folder: data), panelStores: PanelStores(folder: data)) { try detector.detect($0) }
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 860), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1920, height: 1176), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let view = PageView(model: model)
-        model.pageView = view; window.contentView = view; view.frame = CGRect(x: 0, y: 0, width: 1400, height: 860)
+        model.pageView = view; window.contentView = view; view.frame = CGRect(x: 0, y: 0, width: 1920, height: 1176)
         func wait(_ what: String, _ ok: () -> Bool) async throws {
             for _ in 0..<9000 { if ok() { return }; model.tick(0); try await Task.sleep(for: .milliseconds(10)) }
             Issue.record("timed out waiting for \(what)")
         }
         model.open(file)
         try await wait("open") { model.comic != nil && !model.isOpening && model.loader?.page(0) != nil }
+        if let start = Int(ProcessInfo.processInfo.environment["START"] ?? "") { model.go(to: start) }
         model.play(); model.playback.ticker?.cancel()
         var all: [Double] = [], words = 0, still = 0.0
         while model.isPlaying, model.page < min(Int(ProcessInfo.processInfo.environment["PAGES"] ?? "") ?? 12, model.pageCount - 1) {
@@ -191,6 +193,7 @@ import ComicFixtures
             let take = Cinema.take(panel: view.viewport.onScreen(model.focus!.part).size, view: view.bounds.size, wholePage: model.step.index == nil, rightToLeft: false, seconds: stays, lines: lines)
             all.append(stays); words += lines.map(\.words).reduce(0, +); still += take.holdFirst + take.holdLast
             print("page \(page + 1) step \(model.step.index.map { "\($0 + 1)" } ?? "whole"): \(lines.map(\.words).reduce(0, +)) words, \(String(format: "%.1f s, zoom %.2f, held %.1f + %.1f", stays, take.from.zoom, take.holdFirst, take.holdLast))")
+            if ProcessInfo.processInfo.environment["START"] != nil { for l in lines { print("    \(l.words) words at \(l.place)") } }
             model.tick(200)
         }
         let sorted = all.sorted(), total = all.reduce(0, +)

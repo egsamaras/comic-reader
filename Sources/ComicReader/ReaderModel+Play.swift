@@ -77,7 +77,7 @@ extension ReaderModel {
         readWords(); splitPanels()
         // The clock waits for the picture and its panels, however long they take.
         guard steps != nil, let loader, loader.page(page) != nil || loader.hasFailed(page) else { return }
-        let due = Cinema.dwell(words: linesInStep.map { $0.map(\.words).reduce(0, +) }, wholePage: step.index == nil, pace: Prefs.pace) + Self.glide
+        let due = Cinema.dwell(words: linesInStep.map { $0.map(\.words).reduce(0, +) }, wholePage: step.index == nil, followed: pageView?.followsStep ?? false, pace: Prefs.pace) + Self.glide
         if !playback.rolling || abs(due - playback.planned) > 0.3 {
             let starting = !playback.rolling
             playback.rolling = true; playback.planned = due

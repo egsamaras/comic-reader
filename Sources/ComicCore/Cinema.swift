@@ -12,13 +12,16 @@ public enum Cinema {
     }
 
     /// A moment to take in the picture, then about 170 words a minute: capitals in balloons read slower than a book.
-    static func look(wholePage: Bool) -> Double { wholePage ? 3.5 : 2.5 }
+    /// A panel that is followed along its length needs longer, as its lettering is only read while the view is still.
+    static func look(wholePage: Bool, followed: Bool = false) -> Double { wholePage ? 3.5 : followed ? 4 : 2.5 }
+    /// For the eye to find the lettering.
+    static let settle = 0.4
     static let perWord = 1 / 2.8
 
     /// Seconds a step stays on screen. `words` is nil while the lettering has not been read: then an average panel is assumed.
     /// A whole page full of words is nearly always credits or a summary, which few want to sit through.
-    public static func dwell(words: Int?, wholePage: Bool, pace: Double) -> TimeInterval {
-        min(look(wholePage: wholePage) + Double(words ?? 12) * perWord, wholePage ? 20 : 60) / max(pace, 0.1)
+    public static func dwell(words: Int?, wholePage: Bool, followed: Bool = false, pace: Double) -> TimeInterval {
+        min(look(wholePage: wholePage, followed: followed) + Double(words ?? 12) * perWord, wholePage ? 20 : 60) / max(pace, 0.1)
     }
 
     // MARK: Movement
@@ -43,33 +46,49 @@ public enum Cinema {
         public init(from: Shot = .still, to: Shot = .still, holdFirst: TimeInterval = 0, holdLast: TimeInterval = 0) { self.from = from; self.to = to; self.holdFirst = holdFirst; self.holdLast = holdLast }
     }
 
+    /// Whether a panel is so much longer than the window that the view goes along it.
+    public static func isFollowed(panel: CGSize, view: CGSize) -> Bool {
+        guard panel.width > 0, panel.height > 0, view.width > 0, view.height > 0 else { return false }
+        let across = view.width / panel.width, down = view.height / panel.height
+        return max(across, down) > 1.25 * min(across, down)
+    }
+
     /// Plans the view of a panel that sits in the middle of the window at `panel` size and stays for `seconds`.
     /// One much wider or taller than the window is shown larger and followed along its length. Any other is moved in on, as far as it still fits.
     /// A whole page starts a little close and ends showing all of it.
     ///
-    /// `lines` is the lettering, placed on the panel (0...1). What would leave the window is read before the view moves, and what is still to come gets its time at the end.
+    /// `lines` is the lettering, placed on the panel (0...1). The view moves only when nobody is reading: what is in the window at first gets its time
+    /// before the view sets off, and the rest once it has come to rest. A balloon is never split between the two.
     public static func take(panel: CGSize, view: CGSize, wholePage: Bool, rightToLeft: Bool, seconds: TimeInterval, lines: [PageWords.Line] = []) -> Take {
         guard panel.width > 0, panel.height > 0, view.width > 0, view.height > 0 else { return Take() }
         if wholePage { return Take(from: Shot(zoom: 1.06)) }
         let across = view.width / panel.width, down = view.height / panel.height
         let fits = min(across, down)   // a little over 1: the margin round the panel
-        let room = max(across, down) / fits
-        guard room > 1.25 else { return Take(to: Shot(zoom: max(1, min(fits, 1.05)))) }
+        let whole = Take(to: Shot(zoom: max(1, min(fits, 1.05))))
+        guard isFollowed(panel: panel, view: view) else { return whole }
 
-        let most = min(room, mostZoom), sideways = across < down, backwards = sideways && rightToLeft
-        // At either end, the window misses this much of the panel's length.
-        let missed = 1 - (1 + (fits - 1) / 2) / most
-        func words(_ cut: (CGFloat, CGFloat) -> Bool) -> Double {
-            Double(lines.filter { l in
-                let (a, b) = sideways ? (l.place.minX, l.place.maxX) : (l.place.minY, l.place.maxY)
-                return backwards ? cut(1 - b, 1 - a) : cut(a, b)
-            }.map(\.words).reduce(0, +))
+        let sideways = across < down, backwards = sideways && rightToLeft
+        // Balloons and signs: from where to where each reaches along the panel, in the order the view goes, and its words.
+        var texts: [(from: CGFloat, to: CGFloat, words: Int)] = [], left = lines.map { (place: CGRect(x: $0.place.minX * panel.width, y: $0.place.minY * panel.height, width: $0.place.width * panel.width, height: $0.place.height * panel.height), words: $0.words) }
+        while let line = left.first?.place {
+            let text = Balloon.cluster(line, left.map(\.place)), all = text.dropFirst().reduce(line) { $0.union($1) }
+            let words = left.filter { text.contains($0.place) }.map(\.words).reduce(0, +)
+            left.removeAll { text.contains($0.place) }
+            let (a, b) = sideways ? (all.minX / panel.width, all.maxX / panel.width) : (all.minY / panel.height, all.maxY / panel.height)
+            guard words > 0 else { continue }
+            texts.append((max(0, (backwards ? 1 - b : a) - 0.02), min(1, (backwards ? 1 - a : b) + 0.02), words))
         }
-        let all = look(wholePage: false) + Double(lines.map(\.words).reduce(0, +)) * perWord
-        let first = seconds * words { a, _ in a < missed } * perWord / all
-        let last = seconds * words { a, b in a >= missed && b > 1 - missed } * perWord / all
-        // No more than a tenth of its length in a second.
-        let zoom = min(most, 1 + CGFloat(seconds - first - last) / 10), along = (zoom - 1) / 2 * (backwards ? -1 : 1)
+        // At either end the window misses this much of the panel's length. Never so much that a text is cut at both: nobody can read while the view moves.
+        let edge = 1 + (fits - 1) / 2   // how much longer than the panel the window is, on the side it starts from
+        let missed = texts.reduce(1 - edge / min(max(across, down) / fits, mostZoom)) { min($0, max($1.from, 1 - $1.to)) }
+        let most = edge / (1 - missed)
+        guard most > 1.05 else { return whole }
+
+        let share = seconds / (look(wholePage: false, followed: true) + Double(lines.map(\.words).reduce(0, +)) * perWord)
+        func reading(_ t: [(from: CGFloat, to: CGFloat, words: Int)]) -> TimeInterval { t.isEmpty ? 0 : (Double(t.map(\.words).reduce(0, +)) * perWord + settle) * share }
+        let first = reading(texts.filter { $0.to <= 1 - missed + 1e-6 }), last = reading(texts.filter { $0.to > 1 - missed + 1e-6 })
+        // No more than a twelfth of its length in a second.
+        let zoom = min(most, 1 + CGFloat(max(0, seconds - first - last)) / 12), along = (zoom - 1) / 2 * (backwards ? -1 : 1)
         let way = sideways ? CGPoint(x: along * panel.width, y: 0) : CGPoint(x: 0, y: along * panel.height)
         return Take(from: Shot(zoom: zoom, x: way.x, y: way.y), to: Shot(zoom: zoom, x: -way.x, y: -way.y), holdFirst: first, holdLast: last)
     }

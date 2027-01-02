@@ -226,6 +226,9 @@ final class PageView: NSView {
 
     private func transform(_ s: Cinema.Shot) -> CATransform3D { CATransform3DScale(CATransform3DMakeTranslation(s.x, s.y, 0), s.zoom, s.zoom, 1) }
 
+    /// Whether the view goes along the current panel while it plays, as the panel is much longer than the window.
+    var followsStep: Bool { ReaderModel.moves && model.step.index != nil && model.focus.map { Cinema.isFollowed(panel: port.onScreen($0.part).size, view: bounds.size) } ?? false }
+
     /// Moves slowly across the current panel for the time it stays; `starting` when it has only just become the current one.
     /// Otherwise it goes on from where it is, for the time that is left.
     func drift(starting: Bool) {

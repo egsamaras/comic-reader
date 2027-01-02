@@ -129,7 +129,7 @@ extension PanelModeTests {
             try await wordsKnown()
             model.tick(0); let wordy = model.playback.planned
             try await finishStep(); model.tick(0); let silent = model.playback.planned
-            #expect(at == "0.1" && wordy > 12 && abs(silent - 2.5 - ReaderModel.glide) < 0.01, "\(r): \(wordy) and \(silent) seconds")
+            #expect(at == "0.1" && wordy > 12 && abs(silent - 4 - ReaderModel.glide) < 0.01, "\(r): \(wordy) and \(silent) seconds")
             model.pause()
         }
     }
