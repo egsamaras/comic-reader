@@ -89,10 +89,12 @@ import ComicFixtures
     }
 
     @Test func theFrontMovesALittleMoreThanThePage() {
-        let near = Cinema.take(panel: CGSize(width: 900, height: 600), view: CGSize(width: 950, height: 640), wholePage: false, rightToLeft: false, seconds: 5)
-        #expect(Cinema.nearer(near.from, since: near, panel: CGSize(width: 900, height: 600)) == .still, "starts as it was drawn")
-        #expect(Cinema.nearer(near.to, since: near, panel: CGSize(width: 900, height: 600)) == .init(zoom: 1.04))
-        let size = CGSize(width: 1400, height: 400), long = Cinema.take(panel: size, view: CGSize(width: 1440, height: 900), wholePage: false, rightToLeft: false, seconds: 8), n = Cinema.nearer(long.to, since: long, panel: size)
-        #expect(long.to.x < long.from.x && n.x < 0 && n.x >= -28 && n.y == 0, "what is nearer passes faster: \(n)")
+        let near = Cinema.take(panel: CGSize(width: 900, height: 600), view: CGSize(width: 950, height: 640), wholePage: false, rightToLeft: false, pace: 1, speech: [])
+        #expect(Cinema.nearer(0, of: near, panel: CGSize(width: 900, height: 600)) == .still, "starts as it was drawn")
+        #expect(Cinema.nearer(1, of: near, panel: CGSize(width: 900, height: 600)) == .init(zoom: 1.04))
+        let size = CGSize(width: 1400, height: 400), long = Cinema.take(panel: size, view: CGSize(width: 1440, height: 900), wholePage: false, rightToLeft: false, pace: 1, speech: []), n = Cinema.nearer(1, of: long, panel: size)
+        #expect(long.views[1].shot.x < long.views[0].shot.x && n.x < 0 && n.x >= -28 && n.y == 0, "what is nearer passes faster: \(n)")
+        let talk = Cinema.take(panel: size, view: CGSize(width: 1440, height: 900), wholePage: false, rightToLeft: false, pace: 1, speech: [.init(place: CGRect(x: 0.1, y: 0.1, width: 0.1, height: 0.2), words: 5, line: 0.3)])
+        #expect(talk.views.indices.map { Cinema.nearer($0, of: talk, panel: size).zoom } == [1, 1.04, 1], "back in its place at the balloon")
     }
 }

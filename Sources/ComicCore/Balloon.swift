@@ -45,6 +45,50 @@ public struct Balloon: @unchecked Sendable {   // CGImage is immutable
         return nil
     }
 
+    /// All the lettering of a page, put together into balloons and captions. `lines`, and what is returned, are as in the file (0...1, y down).
+    public static func speech(in image: CGImage, lines: [PageWords.Line]) -> [Speech] {
+        guard let page = Picture(image) else { return [] }
+        let w = CGFloat(page.width), h = CGFloat(page.height)
+        var left = lines.filter { $0.words > 0 }.map { l in (place: CGRect(x: l.place.minX * w, y: l.place.minY * h, width: l.place.width * w, height: l.place.height * h), words: l.words, isSure: l.isSure) }.filter { min($0.place.width, $0.place.height) >= 4 }
+        guard !left.isEmpty else { return [] }
+        let all = left.map(\.place), usual = median(left.flatMap { l in Array(repeating: l.place.thickness, count: min(l.words, 20)) })
+        var out: [Speech] = []
+        left.sort { $0.words > $1.words }   // the surest first
+        while let first = left.first {
+            var members = cluster(first.place, left.map(\.place)), box: CGRect?
+            for line in members.sorted(by: { $0.width * $0.height > $1.width * $1.height }).prefix(2) {
+                guard let cut = outline(around: line, all, CGPoint(x: line.midX, y: line.midY), page) else { continue }
+                // Two balloons that touch are one shape, and read in one go.
+                members = left.map(\.place).filter { cut.share(of: $0) > 0.5 }
+                if !members.contains(line) { members.append(line) }
+                box = CGRect(x: cut.x, y: cut.y, width: cut.width, height: cut.height).intersection(CGRect(x: 0, y: 0, width: w, height: h))
+                break
+            }
+            let own = left.filter { members.contains($0.place) }, words = own.map(\.words).reduce(0, +), t = median(members.map(\.thickness))
+            left.removeAll { members.contains($0.place) }
+            let place = box ?? members.dropFirst().reduce(members[0]) { $0.union($1) }.insetBy(dx: -0.7 * t, dy: -0.6 * t)
+            guard own.contains(where: \.isSure) else { continue }
+            // Letters much larger than usual are a sound, unless they fill a balloon.
+            let size = t / usual, fills = members.map { $0.width * $0.height }.reduce(0, +) / (place.width * place.height) > 0.2
+            out.append(Speech(place: CGRect(x: place.minX / w, y: place.minY / h, width: place.width / w, height: place.height / h), words: words, line: t / min(place.width, place.height),
+                              hasOutline: box != nil, isRead: box != nil ? size < 2.2 || fills : words > 1 && size < 2.2 && size > 0.45))
+        }
+        // A sign that was found in pieces lying over one another.
+        var i = 0
+        while i < out.count {
+            let a = out[i].place
+            if let j = out.indices.first(where: { j in
+                let s = a.intersection(out[j].place), b = out[j].place
+                return j != i && !(out[i].hasOutline && out[j].hasOutline) && !s.isNull && s.width * s.height > 0.5 * min(a.width * a.height, b.width * b.height)
+            }) {
+                let all = a.union(out[j].place), t = out[i].words >= out[j].words ? i : j, line = out[t].line * min(out[t].place.width * w, out[t].place.height * h)
+                out[i] = Speech(place: all, words: out[i].words + out[j].words, line: line / min(all.width * w, all.height * h), hasOutline: out[i].hasOutline || out[j].hasOutline, isRead: out[i].isRead || out[j].isRead)
+                out.remove(at: j); i = 0
+            } else { i += 1 }
+        }
+        return out
+    }
+
     /// The balloon alone, from a picture of the whole page at any size.
     public func cutOut(of page: CGImage) -> CGImage? {
         let w = CGFloat(page.width), h = CGFloat(page.height)

@@ -12,13 +12,11 @@ public enum Cinema {
     }
 
     /// A moment to take in the picture, then about 170 words a minute: capitals in balloons read slower than a book.
-    /// A panel that is followed along its length needs longer, as its lettering is only read while the view is still.
+    /// A panel that is followed along its length needs longer.
     static func look(wholePage: Bool, followed: Bool = false) -> Double { wholePage ? 3.5 : followed ? 4 : 2.5 }
-    /// For the eye to find the lettering.
-    static let settle = 0.4
     static let perWord = 1 / 2.8
 
-    /// Seconds a step stays on screen. `words` is nil while the lettering has not been read: then an average panel is assumed.
+    /// Seconds a step without balloons to go to stays on screen. `words` is nil while the lettering has not been read: then an average panel is assumed.
     /// A whole page full of words is nearly always credits or a summary, which few want to sit through.
     public static func dwell(words: Int?, wholePage: Bool, followed: Bool = false, pace: Double) -> TimeInterval {
         min(look(wholePage: wholePage, followed: followed) + Double(words ?? 12) * perWord, wholePage ? 20 : 60) / max(pace, 0.1)
@@ -36,14 +34,29 @@ public enum Cinema {
         }
     }
 
-    /// Nothing is ever enlarged more than this, so pages are decoded sharp enough for it.
-    public static let mostZoom: CGFloat = 1.5
+    /// A silent panel is never enlarged more than this, and a balloon never more than `closest`, which is what pages are decoded sharp enough for.
+    static let mostZoom: CGFloat = 1.5
+    public static let closest: CGFloat = 2.5
 
-    /// How a panel is shown: the first view held for a while, then moved to the last, which is held until the end. Times are in seconds.
+    /// How a step is shown: one view after another, each held from one time to another, with the view moving in between. Times are in seconds from when the step has come to rest.
     public struct Take: Equatable, Sendable {
-        public var from = Shot.still, to = Shot.still
-        public var holdFirst: TimeInterval = 0, holdLast: TimeInterval = 0
-        public init(from: Shot = .still, to: Shot = .still, holdFirst: TimeInterval = 0, holdLast: TimeInterval = 0) { self.from = from; self.to = to; self.holdFirst = holdFirst; self.holdLast = holdLast }
+        public struct View: Equatable, Sendable {
+            public var shot: Shot, start: TimeInterval, end: TimeInterval
+        }
+        public var views: [View], seconds: TimeInterval
+        init(_ views: [View], _ seconds: TimeInterval) { self.views = views; self.seconds = seconds }
+        /// From one view to another, without a stop.
+        init(from: Shot, to: Shot, seconds: TimeInterval) { self.init([View(shot: from, start: 0, end: 0), View(shot: to, start: seconds, end: seconds)], seconds) }
+        /// One view throughout.
+        public init(still seconds: TimeInterval) { self.init([View(shot: .still, start: 0, end: seconds)], seconds) }
+
+        /// When the first look at the whole scene is over.
+        var scene: TimeInterval { views.count > 1 ? views[1].start : seconds }
+        /// Where in this take to go on, after `spent` seconds of `old`. The same place, if only the pace or the window has changed.
+        /// If the balloons have only just been found, no later than the end of the scene, so that none is passed over.
+        public func resume(_ old: Take, at spent: TimeInterval) -> TimeInterval {
+            views.count == old.views.count && old.seconds > 0 ? spent * seconds / old.seconds : min(spent, scene)
+        }
     }
 
     /// Whether a panel is so much longer than the window that the view goes along it.
@@ -53,53 +66,89 @@ public enum Cinema {
         return max(across, down) > 1.25 * min(across, down)
     }
 
-    /// Plans the view of a panel that sits in the middle of the window at `panel` size and stays for `seconds`.
-    /// One much wider or taller than the window is shown larger and followed along its length. Any other is moved in on, as far as it still fits.
-    /// A whole page starts a little close and ends showing all of it.
+    /// Plans the view of a panel, or whole page, that sits in the middle of the window at `panel` size.
+    /// With balloons to read it starts with the whole scene and then goes to one after another, in reading order.
+    /// Without any, a panel much wider or taller than the window is shown larger and followed along its length; any other is moved in on, as far as it still fits;
+    /// and a whole page starts a little close and ends showing all of it.
     ///
-    /// `lines` is the lettering, placed on the panel (0...1). The view moves only when nobody is reading: what is in the window at first gets its time
-    /// before the view sets off, and the rest once it has come to rest. A balloon is never split between the two.
-    public static func take(panel: CGSize, view: CGSize, wholePage: Bool, rightToLeft: Bool, seconds: TimeInterval, lines: [PageWords.Line] = []) -> Take {
-        guard panel.width > 0, panel.height > 0, view.width > 0, view.height > 0 else { return Take() }
-        if wholePage { return Take(from: Shot(zoom: 1.06)) }
+    /// `speech` is the lettering, placed on the panel (0...1), or nil while it is not known.
+    public static func take(panel: CGSize, view: CGSize, wholePage: Bool, rightToLeft: Bool, pace: Double, speech: [Speech]?) -> Take {
+        let words = speech.map { $0.map(\.words).reduce(0, +) }, followed = !wholePage && isFollowed(panel: panel, view: view)
+        let seconds = dwell(words: words, wholePage: wholePage, followed: followed, pace: pace)
+        guard panel.width > 0, panel.height > 0, view.width > 0, view.height > 0 else { return Take(still: seconds) }
         let across = view.width / panel.width, down = view.height / panel.height
         let fits = min(across, down)   // a little over 1: the margin round the panel
-        let whole = Take(to: Shot(zoom: max(1, min(fits, 1.05))))
-        guard isFollowed(panel: panel, view: view) else { return whole }
-
-        let sideways = across < down, backwards = sideways && rightToLeft
-        // Balloons and signs: from where to where each reaches along the panel, in the order the view goes, and its words.
-        var texts: [(from: CGFloat, to: CGFloat, words: Int)] = [], left = lines.map { (place: CGRect(x: $0.place.minX * panel.width, y: $0.place.minY * panel.height, width: $0.place.width * panel.width, height: $0.place.height * panel.height), words: $0.words) }
-        while let line = left.first?.place {
-            let text = Balloon.cluster(line, left.map(\.place)), all = text.dropFirst().reduce(line) { $0.union($1) }
-            let words = left.filter { text.contains($0.place) }.map(\.words).reduce(0, +)
-            left.removeAll { text.contains($0.place) }
-            let (a, b) = sideways ? (all.minX / panel.width, all.maxX / panel.width) : (all.minY / panel.height, all.maxY / panel.height)
-            guard words > 0 else { continue }
-            texts.append((max(0, (backwards ? 1 - b : a) - 0.02), min(1, (backwards ? 1 - a : b) + 0.02), words))
+        let whole = Shot(zoom: max(1, min(fits, 1.05)))
+        let stops = inOrder((speech ?? []).filter(\.isRead), rightToLeft: rightToLeft)
+        if !stops.isEmpty {
+            let aside = Double((words ?? 0) - stops.map(\.words).reduce(0, +)) * perWord
+            return tour(stops, of: panel, in: view, scene: wholePage ? Take(from: Shot(zoom: 1.06), to: .still, seconds: sceneTime + 1 + aside) : Take(from: .still, to: whole, seconds: sceneTime + aside), pace: max(pace, 0.1))
         }
-        // At either end the window misses this much of the panel's length. Never so much that a text is cut at both: nobody can read while the view moves.
+        if wholePage { return Take(from: Shot(zoom: 1.06), to: .still, seconds: seconds) }
         let edge = 1 + (fits - 1) / 2   // how much longer than the panel the window is, on the side it starts from
-        let missed = texts.reduce(1 - edge / min(max(across, down) / fits, mostZoom)) { min($0, max($1.from, 1 - $1.to)) }
-        let most = edge / (1 - missed)
-        guard most > 1.05 else { return whole }
-
-        let share = seconds / (look(wholePage: false, followed: true) + Double(lines.map(\.words).reduce(0, +)) * perWord)
-        func reading(_ t: [(from: CGFloat, to: CGFloat, words: Int)]) -> TimeInterval { t.isEmpty ? 0 : (Double(t.map(\.words).reduce(0, +)) * perWord + settle) * share }
-        let first = reading(texts.filter { $0.to <= 1 - missed + 1e-6 }), last = reading(texts.filter { $0.to > 1 - missed + 1e-6 })
         // No more than a twelfth of its length in a second.
-        let zoom = min(most, 1 + CGFloat(max(0, seconds - first - last)) / 12), along = (zoom - 1) / 2 * (backwards ? -1 : 1)
+        let zoom = min(max(across, down) / fits, mostZoom, 1 + CGFloat(seconds) / 12)
+        guard followed, zoom > 1.05 * edge else { return Take(from: .still, to: whole, seconds: seconds) }
+        let sideways = across < down, along = (zoom - 1) / 2 * (sideways && rightToLeft ? -1 : 1)
         let way = sideways ? CGPoint(x: along * panel.width, y: 0) : CGPoint(x: 0, y: along * panel.height)
-        return Take(from: Shot(zoom: zoom, x: way.x, y: way.y), to: Shot(zoom: zoom, x: -way.x, y: -way.y), holdFirst: first, holdLast: last)
+        return Take(from: Shot(zoom: zoom, x: way.x, y: way.y), to: Shot(zoom: zoom, x: -way.x, y: -way.y), seconds: seconds)
     }
 
-    /// How far what stands in front has moved on the page when the view has gone from `first` to `now`, as it looks before the view itself is enlarged:
+    // MARK: Balloons
+
+    /// Seconds for the scene before the first balloon, for the way to each, and for the eye to find its first word.
+    static let sceneTime = 2.0, travel = 0.9, settle = 0.3
+    /// Points from the top of one line of lettering to the bottom of it that read easily.
+    static let comfortable: CGFloat = 32
+
+    private static func tour(_ stops: [Speech], of panel: CGSize, in view: CGSize, scene: Take, pace: Double) -> Take {
+        let places = stops.map { s in CGRect(x: (view.width - panel.width) / 2 + s.place.minX * panel.width, y: (view.height - panel.height) / 2 + s.place.minY * panel.height, width: s.place.width * panel.width, height: s.place.height * panel.height) }
+        // All balloons are seen from equally near, unless one is too large for that.
+        let lines = zip(stops, places).map { $0.line * min($1.width, $1.height) }.sorted(), near = min(max(comfortable / max(lines[lines.count / 2], 1), 1.7), closest)
+        var views = scene.views, now = scene.seconds
+        for (s, b) in zip(stops, places) {
+            let zoom = max(1, min(near, 0.8 * view.width / max(b.width, 1), 0.8 * view.height / max(b.height, 1)))
+            now += travel
+            let reads = settle + max(Double(s.words) * perWord, 0.7)
+            views.append(.init(shot: shot(of: b, zoom, panel: panel, in: view), start: now, end: now + reads))
+            now += reads
+        }
+        let k = min(1, 120 / now) / pace   // never stuck
+        return Take(views.map { .init(shot: $0.shot, start: $0.start * k, end: $0.end * k) }, now * k)
+    }
+
+    /// The view of a balloon, in the middle as far as the panel reaches: past its edge there is nothing to see.
+    private static func shot(of b: CGRect, _ zoom: CGFloat, panel: CGSize, in view: CGSize) -> Shot {
+        func along(_ mid: CGFloat, _ length: CGFloat, _ panel: CGFloat, _ view: CGFloat) -> CGFloat {
+            let margin = 0.025 * view, room = max(0, (panel * zoom - view) / 2 + margin)   // how far the panel can move before it leaves a gap
+            let wanted = (view / 2 - mid) * zoom, kept = panel * zoom + 2 * margin > view ? min(max(wanted, -room), room) : 0
+            // A balloon may stick out of its panel. All of it is shown.
+            let most = (view - length * zoom) / 2 - margin
+            return min(max(kept, wanted - max(most, 0)), wanted + max(most, 0))
+        }
+        return Shot(zoom: zoom, x: along(b.midX, b.width, panel.width, view.width), y: along(b.midY, b.height, panel.height, view.height))
+    }
+
+    /// Balloons in the order they are read: from the top, but one beside the topmost, rather than below it, comes first if it is further left (or right, for manga).
+    static func inOrder(_ all: [Speech], rightToLeft: Bool) -> [Speech] {
+        var left = all.sorted { $0.place.minY < $1.place.minY }, out: [Speech] = []
+        func isBeside(_ a: CGRect, _ b: CGRect) -> Bool { rightToLeft ? a.midX > b.midX && (a.minX > b.midX || a.midX > b.maxX) : a.midX < b.midX && (a.maxX < b.midX || a.midX < b.minX) }
+        while let top = left.first?.place {
+            var next = 0
+            for i in left.indices where left[i].place.minY < top.minY + 0.7 * top.height && isBeside(left[i].place, top) && isBeside(left[i].place, left[next].place) { next = i }
+            out.append(left.remove(at: next))
+        }
+        return out
+    }
+
+    /// How far what stands in front has moved on the page in one of the views of a take, as it looks before the view itself is enlarged:
     /// at first not at all, so that the panel starts as it was drawn; then a little towards the reader, and along with the view.
-    public static func nearer(_ now: Shot, since take: Take, panel: CGSize) -> Shot {
-        guard now != take.from else { return .still }
-        let most = 0.02 * max(panel.width, panel.height)
+    /// At the balloons it is back in its place: seen from so near, what was painted in behind it would show.
+    public static func nearer(_ n: Int, of take: Take, panel: CGSize) -> Shot {
+        guard n == 1, take.views.count > 1 else { return .still }
+        let from = take.views[0].shot, now = take.views[1].shot, most = 0.02 * max(panel.width, panel.height)
         func along(_ a: CGFloat, _ b: CGFloat) -> CGFloat { min(max((b - a) / now.zoom * 0.05, -most), most) }
-        return Shot(zoom: 1.04, x: along(take.from.x, now.x), y: along(take.from.y, now.y))
+        return Shot(zoom: 1.04, x: along(from.x, now.x), y: along(from.y, now.y))
     }
 
     // MARK: Glow
@@ -159,16 +208,28 @@ public enum Cinema {
 public struct PageWords: Equatable, Sendable {
     public struct Line: Equatable, Sendable {
         public var place: CGRect, words: Int
-        public init(place: CGRect, words: Int) { self.place = place; self.words = words }
+        /// False for what may not be lettering at all: grass, windows and medals have been read as words.
+        public var isSure: Bool
+        public init(place: CGRect, words: Int, isSure: Bool = true) { self.place = place; self.words = words; self.isSure = isSure }
     }
     public var lines: [Line]
     public init(_ lines: [Line]) { self.lines = lines }
+
+    /// Adds lines found in another reading. Of two readings of the same line the longer one stays.
+    public mutating func add(_ more: [Line]) {
+        func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
+        for l in more {
+            let same = lines.indices.filter { area(lines[$0].place.intersection(l.place)) > 0.3 * min(area(l.place), area(lines[$0].place)) }
+            guard same.allSatisfy({ area(lines[$0].place) < area(l.place) && lines[$0].words <= l.words }) else { continue }
+            lines = lines.indices.filter { !same.contains($0) }.map { lines[$0] } + [l]
+        }
+    }
 
     /// The lines in a part of the page, placed on that part.
     public func lines(in part: CGRect) -> [Line] {
         guard part.width > 0, part.height > 0 else { return [] }
         return lines.filter { part.contains(CGPoint(x: $0.place.midX, y: $0.place.midY)) }.map { l in
-            Line(place: CGRect(x: (l.place.minX - part.minX) / part.width, y: (l.place.minY - part.minY) / part.height, width: l.place.width / part.width, height: l.place.height / part.height), words: l.words)
+            Line(place: CGRect(x: (l.place.minX - part.minX) / part.width, y: (l.place.minY - part.minY) / part.height, width: l.place.width / part.width, height: l.place.height / part.height), words: l.words, isSure: l.isSure)
         }
     }
     public func count(in part: CGRect) -> Int { lines(in: part).map(\.words).reduce(0, +) }
@@ -183,5 +244,35 @@ public struct PageWords: Equatable, Sendable {
             }
         }
         return (signs + 1) / 2 + rest.split(whereSeparator: \.isWhitespace).filter { $0.contains { $0.isLetter || $0.isNumber } }.count
+    }
+}
+
+/// One balloon, caption or other piece of lettering.
+public struct Speech: Equatable, Sendable {
+    /// 0...1 on the page or panel, y down.
+    public var place: CGRect
+    public var words: Int
+    /// Height of a line, as a fraction of the shorter side of `place`.
+    public var line: CGFloat
+    /// An outline was found around it.
+    public var hasOutline: Bool
+    /// Worth going to: not a sound drawn into the picture, or a speck taken for a letter.
+    public var isRead: Bool
+    public init(place: CGRect, words: Int, line: CGFloat, hasOutline: Bool = true, isRead: Bool = true) { self.place = place; self.words = words; self.line = line; self.hasOutline = hasOutline; self.isRead = isRead }
+
+    /// Those that belong to one of the parts of a page, placed on that part. Each belongs to the part that shows most of it, and of a panel set into another to the inner one.
+    public static func of(_ all: [Speech], in parts: [CGRect], _ n: Int) -> [Speech] {
+        guard parts.indices.contains(n), parts[n].width > 0, parts[n].height > 0 else { return [] }
+        let part = parts[n]
+        return all.filter { s in
+            func share(_ r: CGRect) -> CGFloat { let i = r.intersection(s.place); return i.isNull ? 0 : i.width * i.height / max(s.place.width * s.place.height, 1e-9) }
+            let shares = parts.map(share), most = shares.max()!
+            guard most > 0.2 else { return false }
+            return parts.indices.filter { shares[$0] > most - 0.02 }.min { (parts[$0].width * parts[$0].height, $0) < (parts[$1].width * parts[$1].height, $1) } == n
+        }.map { s in
+            var s = s
+            s.place = CGRect(x: (s.place.minX - part.minX) / part.width, y: (s.place.minY - part.minY) / part.height, width: s.place.width / part.width, height: s.place.height / part.height)
+            return s
+        }
     }
 }

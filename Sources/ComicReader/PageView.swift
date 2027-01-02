@@ -109,7 +109,7 @@ final class PageView: NSView {
         guard newSize != port.viewSize else { return }
         port.viewSize = newSize
         place()
-        if model.isPlaying, model.playback.rolling { drift(starting: false) }
+        if model.isPlaying, model.playback.rolling { model.tick(0) }   // plans the moves again
         requestSoon()   // the page stays put; only its sharpness may need to catch up
     }
 
@@ -226,23 +226,31 @@ final class PageView: NSView {
 
     private func transform(_ s: Cinema.Shot) -> CATransform3D { CATransform3DScale(CATransform3DMakeTranslation(s.x, s.y, 0), s.zoom, s.zoom, 1) }
 
-    /// Whether the view goes along the current panel while it plays, as the panel is much longer than the window.
-    var followsStep: Bool { ReaderModel.moves && model.step.index != nil && model.focus.map { Cinema.isFollowed(panel: port.onScreen($0.part).size, view: bounds.size) } ?? false }
+    /// How the view is to move while the current step plays.
+    func plan() -> Cinema.Take? {
+        guard let focus = model.focus else { return nil }
+        let speech = model.speechInStep, isPage = model.step.index == nil
+        guard ReaderModel.moves else { return .init(still: Cinema.dwell(words: speech.map { $0.map(\.words).reduce(0, +) }, wholePage: isPage, pace: Prefs.pace)) }
+        return Cinema.take(panel: port.onScreen(focus.part).size, view: bounds.size, wholePage: isPage, rightToLeft: model.rightToLeft, pace: Prefs.pace, speech: speech)
+    }
+    private var take: Cinema.Take { model.playback.take }
+    /// How the page is enlarged and moved at this moment, for tests.
+    var cameraNow: CATransform3D { camera.presentation()?.transform ?? camera.transform }
 
-    /// Moves slowly across the current panel for the time it stays; `starting` when it has only just become the current one.
+    /// Starts the planned moves; `starting` when the step has only just become the current one.
     /// Otherwise it goes on from where it is, for the time that is left.
     func drift(starting: Bool) {
-        guard let focus = model.focus else { return }
-        let total = model.playback.planned, spent = starting ? 0 : min(model.playback.spent, total - 0.1), stays = total - ReaderModel.glide
-        take = ReaderModel.moves ? Cinema.take(panel: port.onScreen(focus.part).size, view: bounds.size, wholePage: model.step.index == nil, rightToLeft: model.rightToLeft, seconds: stays, lines: model.linesInStep ?? []) : .init()
-        let from = transform(take.from), to = transform(take.to)
+        let total = model.playback.planned, spent = starting ? 0 : min(model.playback.spent, total - 0.1), from = transform(take.views[0].shot)
         // A new page comes up at its first view; within a page the view glides there.
         let jumps = starting && (isFreshPage || !animatesPanels)
-        let plan: [(TimeInterval, CATransform3D)] = [(ReaderModel.glide, from), (ReaderModel.glide + take.holdFirst, from), (total - take.holdLast, to), (total, to)]
-        move(camera, from: jumps ? from : camera.presentation()?.transform ?? camera.transform, plan, spent, total)
+        move(camera, from: jumps ? from : camera.presentation()?.transform ?? camera.transform, keys { transform(take.views[$0].shot) }, spent, total)
         if starting { isFreshPage = false; lower(over: ReaderModel.glide) }
         if relief == nil { lift() } else { moveRelief() }
         light()
+    }
+    /// The planned views as (time, place), counted from when the step became the current one.
+    private func keys(_ place: (Int) -> CATransform3D) -> [(TimeInterval, CATransform3D)] {
+        take.views.enumerated().flatMap { n, v in (v.end > v.start ? [v.start, v.end] : [v.end]).map { (ReaderModel.glide + $0, place(n)) } }
     }
     /// Sends a layer through a plan of (time, place), from where it is `spent` seconds into it.
     private func move(_ l: CALayer, from now: CATransform3D, _ plan: [(TimeInterval, CATransform3D)], _ spent: TimeInterval, _ total: TimeInterval) {
@@ -258,8 +266,6 @@ final class PageView: NSView {
 
     // MARK: Depth
 
-    /// How the view moves across the current step.
-    private var take = Cinema.Take()
     /// The current panel in layers, and those of panels just left, which are on their way out.
     private(set) var relief: Relief?
     private var leaving: [Relief] = []
@@ -271,7 +277,7 @@ final class PageView: NSView {
         guard model.isPlaying, model.playback.rolling, shown?.pages.contains(model.page) == true, let d = model.depthOfStep else { return }
         if let relief { return quietly { relief.show(d) } }   // now sharper
         // Too late once the view is moving: what is in front would have to jump.
-        let spent = model.playback.spent, rests = ReaderModel.glide + take.holdFirst
+        let spent = model.playback.spent, rests = ReaderModel.glide + take.views[0].end
         guard spent < rests + 0.3 else { return }
         let r = Relief(d, page: model.page, rotation: sheet.rotation)
         relief = r
@@ -285,8 +291,7 @@ final class PageView: NSView {
     private func moveRelief() {
         guard let r = relief else { return }
         let total = model.playback.planned, spent = min(model.playback.spent, total - 0.1), f = onScreen(r)
-        let still = CATransform3DIdentity, near = r.transform(Cinema.nearer(take.to, since: take, panel: f.size), on: f)
-        move(r.front, from: r.front.presentation()?.transform ?? r.front.transform, [(ReaderModel.glide + take.holdFirst, still), (total - take.holdLast, near), (total, near)], spent, total)
+        move(r.front, from: r.front.presentation()?.transform ?? r.front.transform, keys { r.transform(Cinema.nearer($0, of: take, panel: f.size), on: f) }, spent, total)
     }
     /// Puts what was in front back in its place, and then takes the layers away.
     private func lower(over seconds: TimeInterval) {
@@ -403,7 +408,7 @@ final class PageView: NSView {
             for p in model.sheet.pages { panels![p] = p == model.page ? model.steps : model.readingSteps(p).steps }
         }
         return .init(viewSize: port.viewSize, backing: port.backing, mode: model.edit == nil ? model.fitMode : .page, zoom: port.focus == nil ? model.zoom : port.zoom,
-                     boost: loupeOn ? Self.loupePower : model.isPlaying ? Cinema.mostZoom : 1, panels: panels)
+                     boost: loupeOn ? Self.loupePower : model.isPlaying ? Cinema.closest : 1, panels: panels)
     }
     private func request() { model.loader?.focus(on: model.sheet, nearby: model.nearby(forward: forward), display: display) }
     private func requestSoon() {

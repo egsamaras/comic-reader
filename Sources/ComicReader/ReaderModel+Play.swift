@@ -8,10 +8,14 @@ extension ReaderModel {
     struct Playback {
         /// Seconds the current step has been on screen, and how long it was last meant to stay.
         var spent: TimeInterval = 0, planned: TimeInterval = 0
+        /// How the view moves meanwhile.
+        var take = Cinema.Take(still: 0)
         /// The view has started to move across this step.
         var rolling = false
         /// The lettering of pages already read; an inner nil is one that could not be.
         var words: [Int: PageWords?] = [:]
+        /// The same put together into balloons.
+        var speech: [Int: [Speech]?] = [:]
         var wordsFor: (comic: String, rotation: Rotation)?
         var isReadingWords = false
         /// Pages being read for something other than playing.
@@ -77,10 +81,11 @@ extension ReaderModel {
         readWords(); splitPanels()
         // The clock waits for the picture and its panels, however long they take.
         guard steps != nil, let loader, loader.page(page) != nil || loader.hasFailed(page) else { return }
-        let due = Cinema.dwell(words: linesInStep.map { $0.map(\.words).reduce(0, +) }, wholePage: step.index == nil, followed: pageView?.followsStep ?? false, pace: Prefs.pace) + Self.glide
-        if !playback.rolling || abs(due - playback.planned) > 0.3 {
+        let take = pageView?.plan() ?? Cinema.Take(still: 5), due = take.seconds + Self.glide
+        if !playback.rolling || take != playback.take {
             let starting = !playback.rolling
-            playback.rolling = true; playback.planned = due
+            if !starting, playback.spent > Self.glide { playback.spent = Self.glide + take.resume(playback.take, at: playback.spent - Self.glide) }
+            playback.rolling = true; playback.take = take; playback.planned = due
             pageView?.drift(starting: starting)
         }
         playback.spent += seconds
@@ -140,11 +145,13 @@ extension ReaderModel {
 
     // MARK: Lettering
 
-    /// The lettering of the current step as shown, or nil while it is not known.
-    var linesInStep: [PageWords.Line]? {
-        guard let words = playback.words[page] ?? nil else { return nil }
-        let part = step.index.flatMap { i in steps.flatMap { $0.indices.contains(i) ? $0[i] : nil } } ?? Self.wholePage
-        return words.lines(in: rotation.apply(part))
+    /// The balloons of the current step as shown, or nil while they are not known.
+    var speechInStep: [Speech]? {
+        guard let known = playback.speech[page], let known, let steps else { return nil }
+        if let i = step.index { return Speech.of(known, in: steps.map(rotation.apply), i) }
+        // A page without panels is gone through too, if it has balloons. Covers, credits and a page whose panels come next are only looked at.
+        let isScene = steps.isEmpty && page > 0 && known.map(\.words).reduce(0, +) <= 150
+        return known.map { s in var s = s; s.isRead = s.isRead && s.hasOutline && isScene; return s }
     }
 
     /// Reads the lettering of this page and the next two, one at a time.
@@ -152,19 +159,19 @@ extension ReaderModel {
         guard let comic, let loader else { return }
         forgetOldWords(comic.key)
         guard !playback.isReadingWords else { return }
-        for n in page..<min(page + 3, pageCount) where playback.words[n] == nil {
+        for n in page..<min(page + 3, pageCount) where playback.speech[n] == nil {
             guard let image = loader.page(n)?.image else { continue }
             playback.isReadingWords = true
-            let rotation = rotation
+            let rotation = rotation, known = playback.words[n]
             Task.detached(priority: n == page ? .userInitiated : .utility) { [weak self] in
-                let found = await Lettering.read(image, rotation)
-                await self?.wordsFound(found, on: n, comic.key, rotation)
+                let found = if let known { known } else { await Lettering.readPage(image, rotation) }
+                await self?.wordsFound(found, found.map { Lettering.speech($0, in: image, rotation) }, on: n, comic.key, rotation)
             }
             return
         }
     }
     private func forgetOldWords(_ key: String) {
-        if playback.wordsFor?.comic != key || playback.wordsFor?.rotation != rotation { playback.words = [:]; playback.readings = [:]; playback.wordsFor = (key, rotation) }
+        if playback.wordsFor?.comic != key || playback.wordsFor?.rotation != rotation { playback.words = [:]; playback.speech = [:]; playback.readings = [:]; playback.wordsFor = (key, rotation) }
     }
     /// The lettering of one page, read now if it has not been yet, or if that failed.
     func lettering(on n: Int) async -> PageWords? {
@@ -173,15 +180,15 @@ extension ReaderModel {
         if let known = playback.words[n], let known { return known }
         if let reading = playback.readings[n] { return await reading.value }
         guard let image = loader?.page(n)?.image else { return nil }
-        let rotation = rotation, reading = Task.detached(priority: .userInitiated) { await Lettering.read(image, rotation) }
+        let rotation = rotation, reading = Task.detached(priority: .userInitiated) { await Lettering.readPage(image, rotation) }
         playback.readings[n] = reading
         let found = await reading.value
         if playback.wordsFor?.comic == comic.key, playback.wordsFor?.rotation == rotation { playback.words[n] = .some(found); playback.readings[n] = nil }
         return found
     }
-    private func wordsFound(_ w: PageWords?, on n: Int, _ key: String, _ r: Rotation) {
+    private func wordsFound(_ w: PageWords?, _ s: [Speech]?, on n: Int, _ key: String, _ r: Rotation) {
         playback.isReadingWords = false
-        if playback.wordsFor?.comic == key, playback.wordsFor?.rotation == r { playback.words[n] = .some(w) }
+        if playback.wordsFor?.comic == key, playback.wordsFor?.rotation == r { playback.words[n] = .some(w); playback.speech[n] = .some(s) }
     }
 }
 
@@ -194,10 +201,30 @@ enum Lettering {
         request.usesLanguageCorrection = false   // only counted, never shown
         guard let found = try? await request.perform(on: image, orientation: r.orientation) else { return nil }
         return PageWords(found.compactMap { o in
-            guard let text = o.topCandidates(1).first?.string else { return nil }
+            guard let best = o.topCandidates(1).first else { return nil }
             let b = o.boundingBox.cgRect   // measured from the bottom of the page
-            return .init(place: CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), words: PageWords.words(in: text))
+            return .init(place: CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), words: PageWords.words(in: best.string), isSure: best.confidence > 0.4)
         })
+    }
+
+    /// A whole page, and then again in three bands: read in one go, a page with small lettering loses up to a fifth of it.
+    static func readPage(_ image: CGImage, _ r: Rotation) async -> PageWords? {
+        guard var all = await read(image, r) else { return nil }
+        let h = CGFloat(image.height)
+        for i in 0..<3 {
+            let band = CGRect(x: 0, y: (CGFloat(i) / 3 - 0.05) * h, width: CGFloat(image.width), height: (1.0 / 3 + 0.1) * h).intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height)).integral
+            guard image.height > 600, let cut = image.cropping(to: band), let more = await read(cut, r) else { continue }
+            all.add(more.lines.map { l in
+                let b = r.undone.apply(l.place)
+                return .init(place: r.apply(CGRect(x: b.minX, y: (band.minY + b.minY * band.height) / h, width: b.width, height: b.height * band.height / h)), words: l.words, isSure: l.isSure)
+            })
+        }
+        return all
+    }
+
+    /// The lettering put together into balloons, as the page is shown.
+    static func speech(_ w: PageWords, in image: CGImage, _ r: Rotation) -> [Speech] {
+        Balloon.speech(in: image, lines: w.lines.map { .init(place: r.undone.apply($0.place), words: $0.words, isSure: $0.isSure) }).map { s in var s = s; s.place = r.apply(s.place); return s }
     }
 
     /// The balloon or caption at a point. Small lettering is often missed when a whole page is read, so if nothing good is found

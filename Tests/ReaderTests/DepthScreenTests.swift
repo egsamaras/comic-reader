@@ -42,7 +42,7 @@ extension PanelModeTests {
         if rotation != 0 { model.rotate(rotation) }
         model.play(); model.playback.ticker?.cancel()
         try await wait("panels") { model.steps?.count == 3 }
-        for _ in 0..<9000 where model.playback.words[0] == nil || model.playback.depths.isEmpty || model.playback.isSplitting { model.tick(0); try await Task.sleep(for: .milliseconds(10)) }   // the first time, macOS takes up to a minute to get ready
+        for _ in 0..<9000 where model.playback.speech[0] == nil || model.playback.depths.isEmpty || model.playback.isSplitting { model.tick(0); try await Task.sleep(for: .milliseconds(10)) }   // the first time, macOS takes up to a minute to get ready
         model.tick(0)
     }
     /// The layers lie exactly over their panel.
@@ -55,7 +55,7 @@ extension PanelModeTests {
         try await playRobots(rotation: turn)
         #expect(model.playback.depths.map(\.page) == [0, 0] || model.playback.depths.count == 1)
         let r = try #require(view.relief, "the first panel in layers")
-        #expect(lies(r, onPanel: 0) && r.front.transform.m11 == 1.04, "\(r.layer.frame)")
+        #expect(lies(r, onPanel: 0) && model.playback.take.views.count == 3 && r.front.transform.m11 == 1, "ends in its place, at the balloon: \(r.layer.frame)")
         #expect(r.front.contents != nil && r.layer.sublayers!.last!.contents != nil, "the balloon is kept apart")
         snapshot("depth \(turn == 0 ? "upright" : "turned")")
 
@@ -63,7 +63,7 @@ extension PanelModeTests {
         #expect(model.playback.depths.count == 2, "the next panel is ready before its turn")
         model.tick(200)
         let next = try #require(view.relief)
-        #expect(at == "0.1" && next !== r && lies(next, onPanel: 1))
+        #expect(at == "0.1" && next !== r && lies(next, onPanel: 1) && next.front.transform.m11 == 1.04)
         try await wait("the first to go") { r.layer.superlayer == nil }
         model.pause()
         #expect(view.relief == nil && model.playback.depths.isEmpty)
@@ -110,7 +110,7 @@ extension PanelModeTests {
         try Fixtures.zip([.init("p1.png", page)]).write(to: folder.appendingPathComponent("R 1.cbz"))
         try await open("R 1.cbz"); model.play(); model.playback.ticker?.cancel()
         try await wait("panels") { model.steps?.count == 3 }
-        for _ in 0..<9000 where model.playback.words[0] == nil { model.tick(0); try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<9000 where model.playback.speech[0] == nil { model.tick(0); try await Task.sleep(for: .milliseconds(10)) }
         for _ in 0..<5 { model.tick(0); try await Task.sleep(for: .milliseconds(10)) }
         #expect(view.relief == nil && model.playback.depths.isEmpty && !model.playback.isSplitting)
 

@@ -22,10 +22,10 @@ struct CinemaTests {
         #expect(Cinema.pace(1.1, faster: true) == 1.25 && Cinema.pace(1.1, faster: false) == 1)
     }
 
-    private func shots(_ w: CGFloat, _ h: CGFloat, page: Bool = false, rtl: Bool = false, seconds: Double = 10) -> (CGRect, CGRect) {
-        let d = Cinema.take(panel: CGSize(width: w, height: h), view: view, wholePage: page, rightToLeft: rtl, seconds: seconds)
+    private func shots(_ w: CGFloat, _ h: CGFloat, page: Bool = false, rtl: Bool = false, pace: Double = 1) -> (CGRect, CGRect) {
+        let d = Cinema.take(panel: CGSize(width: w, height: h), view: view, wholePage: page, rightToLeft: rtl, pace: pace, speech: [.init(place: .zero, words: 20, line: 1, isRead: false)])
         let r = CGRect(x: (1200 - w) / 2, y: (800 - h) / 2, width: w, height: h)
-        return (d.from.apply(r, in: view), d.to.apply(r, in: view))
+        return (d.views[0].shot.apply(r, in: view), d.views.last!.shot.apply(r, in: view))
     }
     private func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.01 }
 
@@ -45,51 +45,94 @@ struct CinemaTests {
     }
 
     @Test func followingIsNeverFast() {
-        for s in [1.0, 2, 4, 8, 30] {
-            let (a, b) = shots(1140, 300, seconds: s)
-            #expect((a.minX - b.minX) / s <= 1140 / 12 + 0.01)
+        for pace in [0.5, 1, 2, 8, 30] {
+            let (a, b) = shots(1140, 300, pace: pace)
+            #expect((a.minX - b.minX) / Cinema.dwell(words: 20, wholePage: false, followed: true, pace: pace) <= 1140 / 12 + 0.01)
         }
     }
 
-    private func line(_ y: CGFloat, _ words: Int, height: CGFloat = 0.03) -> PageWords.Line { .init(place: CGRect(x: 0.2, y: y, width: 0.6, height: height), words: words) }
-    /// A tall panel, or a wide one with the same lettering along it, for as long as it would stay.
-    private func long(_ lines: [PageWords.Line], sideways: Bool = false, rtl: Bool = false) -> (take: Cinema.Take, seconds: Double) {
-        let lines = sideways ? lines.map { .init(place: CGRect(x: $0.place.minY, y: 0.3, width: $0.place.height, height: 0.3), words: $0.words) } : lines
-        let panel = sideways ? CGSize(width: 1140, height: 300) : CGSize(width: 300, height: 760)
-        let seconds = Cinema.dwell(words: lines.map(\.words).reduce(0, +), wholePage: false, followed: Cinema.isFollowed(panel: panel, view: view), pace: 1)
-        return (Cinema.take(panel: panel, view: view, wholePage: false, rightToLeft: rtl, seconds: seconds, lines: lines), seconds)
+    // MARK: Balloons
+
+    private func speech(_ x: CGFloat, _ y: CGFloat, _ words: Int = 7, w: CGFloat = 0.2, h: CGFloat = 0.1, line: CGFloat = 0.25, isRead: Bool = true) -> Speech { .init(place: CGRect(x: x, y: y, width: w, height: h), words: words, line: line, isRead: isRead) }
+    private func tour(_ s: [Speech], _ panel: CGSize = CGSize(width: 1000, height: 760), page: Bool = false, rtl: Bool = false, pace: Double = 1) -> Cinema.Take {
+        Cinema.take(panel: panel, view: view, wholePage: page, rightToLeft: rtl, pace: pace, speech: s)
+    }
+    /// A balloon as it is on screen in one of the views.
+    private func seen(_ s: Speech, _ shot: Cinema.Shot, _ panel: CGSize = CGSize(width: 1000, height: 760)) -> CGRect {
+        shot.apply(CGRect(x: (1200 - panel.width) / 2 + s.place.minX * panel.width, y: (800 - panel.height) / 2 + s.place.minY * panel.height, width: s.place.width * panel.width, height: s.place.height * panel.height), in: view)
     }
 
-    /// Nobody can read while the view moves, so all lettering gets its time before it sets off or after it has come to rest.
-    @Test func theViewOnlyMovesWhenNobodyIsReading() {
-        let top = long([line(0.05, 14)]).take, bottom = long([line(0.9, 14)]).take, middle = long([line(0.5, 14)]).take, both = long([line(0.05, 14), line(0.9, 28)]).take
-        #expect(near(top.holdFirst, 5.4) && top.holdLast == 0 && top.to.y < top.from.y, "then it does move on")
-        #expect(bottom.holdFirst == 0 && near(bottom.holdLast, 5.4))
-        #expect(near(middle.holdFirst, 5.4) && middle.holdLast == 0, "already in the window, so read first")
-        #expect(near(both.holdFirst, 5.4) && near(both.holdLast, 10.4))
-        #expect(near(long([line(0.05, 14)], sideways: true).take.holdFirst, 5.4))
-        #expect(near(long([line(0.05, 14)], sideways: true, rtl: true).take.holdLast, 5.4), "in manga the left end comes last")
-        #expect(near(long([line(0.9, 14)], sideways: true, rtl: true).take.holdFirst, 5.4))
+    @Test func startsWithTheSceneAndThenGoesToEachBalloon() {
+        let a = speech(0.1, 0.05), b = speech(0.6, 0.1, 14), c = speech(0.4, 0.8, 1), t = tour([c, b, a])
+        #expect(t.views.count == 5 && t.views[0].shot == .still && t.views[1].shot.zoom <= 1.05 && near(t.views[1].end, 2), "all of the panel for two seconds")
+        for (v, s) in zip(t.views.dropFirst(2), [a, b, c]) {
+            let r = seen(s, v.shot)
+            #expect(v.shot.zoom >= 1.7 && v.shot.zoom <= Cinema.closest && r.minX >= 0 && r.minY >= 0 && r.maxX <= 1200 && r.maxY <= 800, "\(r)")
+            #expect(near(v.end - v.start, Cinema.settle + max(Double(s.words) * Cinema.perWord, 0.7)), "held still for as long as it takes to read")
+        }
+        for (v, next) in zip(t.views.dropFirst(), t.views.dropFirst(2)) { #expect(near(next.start - v.end, Cinema.travel)) }
+        #expect(near(t.seconds, t.views.last!.end) && Set(t.views.dropFirst(2).map(\.shot.zoom)).count == 1, "all from equally near")
+        let fast = tour([c, b, a], pace: 2)
+        #expect(near(fast.seconds, t.seconds / 2) && fast.views.map(\.shot) == t.views.map(\.shot))
     }
 
-    /// The sign on a tall panel that showed the trouble: three of its four lines fitted in the window at first.
-    @Test func aBalloonIsNotSplitBetweenTheTwo() {
-        let sign = [line(0.588, 1, height: 0.049), line(0.638, 3, height: 0.033), line(0.661, 1, height: 0.043), line(0.681, 2, height: 0.062)], t = long(sign).take
-        #expect(t.holdFirst == 0 && near(t.holdLast, 7 * Cinema.perWord + Cinema.settle), "\(t)")
-        #expect(near(long(sign, sideways: true).take.holdLast, 7 * Cinema.perWord + Cinema.settle))
+    @Test func aBalloonInTheMiddleOfThePanelEndsUpInTheMiddleOfTheWindow() {
+        let r = seen(speech(0.4, 0.45), tour([speech(0.4, 0.45)]).views[2].shot)
+        #expect(near(r.midX, 600) && near(r.midY, 400))
     }
 
-    /// Wherever the lettering is, every line of it is in the window while the view is still.
-    @Test func noLineIsCutWhereItIsRead() {
-        let window = CGRect(origin: .zero, size: view).insetBy(dx: -0.5, dy: -0.5)
-        for rtl in [false, true] { for (from, to) in [(0.05, 0.3), (0.2, 0.75), (0.3, 0.9), (0.02, 0.97), (0.4, 0.5), (0.7, 0.99)] as [(CGFloat, CGFloat)] {
-            let caption = PageWords.Line(place: CGRect(x: from, y: 0.1, width: to - from, height: 0.08), words: 12), panel = CGSize(width: 1140, height: 300)
-            let t = Cinema.take(panel: panel, view: view, wholePage: false, rightToLeft: rtl, seconds: 8.3, lines: [caption])
-            let on = CGRect(x: 30 + caption.place.minX * 1140, y: 250 + 0.1 * 300, width: caption.place.width * 1140, height: 24)
-            let first = t.from.apply(on, in: view), last = t.to.apply(on, in: view)
-            if t.from.zoom == 1 { #expect(window.contains(first) && window.contains(last) && t.to.zoom <= 1.05, "too wide to follow: all of it stays in view") }
-            else { #expect(t.holdFirst > 4 && window.contains(first) || t.holdLast > 4 && window.contains(last), "\(from) to \(to): \(t)") }
-        } }
+    /// Whatever the shape of the panel and wherever the balloon is, even where it sticks out, all of it is seen.
+    @Test func allOfABalloonIsAlwaysSeen() {
+        for panel in [CGSize(width: 1000, height: 760), CGSize(width: 300, height: 760), CGSize(width: 1140, height: 250), CGSize(width: 533, height: 800)] {
+            for s in [speech(0, 0), speech(0.8, 0.9), speech(-0.1, -0.05), speech(0.9, 0.95), speech(0.02, 0.02, w: 0.96, h: 0.3), speech(0.1, 0.02, w: 0.3, h: 0.96), speech(0, 0, w: 1, h: 1)] {
+                let v = tour([s], panel).views[2], r = seen(s, v.shot, panel), whole = seen(speech(0, 0, w: 1, h: 1), v.shot, panel)
+                #expect(r.minX > -0.5 && r.minY > -0.5 && r.maxX < 1200.5 && r.maxY < 800.5 && v.shot.zoom >= 1, "\(panel) \(s.place): \(r)")
+                // No more empty space beside the panel than there has to be.
+                if s.place.minX >= 0, s.place.maxX <= 1, whole.width > 1200 { #expect(whole.minX < 31 && whole.maxX > 1169) }
+            }
+        }
+    }
+
+    @Test func balloonsAreReadInOrder() {
+        func order(_ s: [Speech], rtl: Bool = false) -> [Int] { Cinema.inOrder(s, rightToLeft: rtl).map { s.firstIndex(of: $0)! } }
+        #expect(order([speech(0.7, 0.05), speech(0.1, 0.08)]) == [1, 0], "side by side: from the left, even if that one hangs a little lower")
+        #expect(order([speech(0.7, 0.05), speech(0.1, 0.08)], rtl: true) == [0, 1])
+        #expect(order([speech(0.1, 0.05), speech(0.7, 0.08)], rtl: true) == [1, 0])
+        #expect(order([speech(0.1, 0.3), speech(0.7, 0.05)]) == [1, 0], "clearly higher comes first")
+        #expect(order([speech(0.15, 0.14), speech(0.2, 0.05)]) == [1, 0], "one below the other")
+        #expect(order([speech(0.1, 0.5), speech(0.6, 0.52), speech(0.1, 0.02), speech(0.6, 0)]) == [2, 3, 0, 1], "row by row")
+        #expect(order([speech(0.5, 0.02, h: 0.3), speech(0.12, 0.08, h: 0.15), speech(0.1, 0.12)]) == [1, 2, 0], "of two to the left, the upper one")
+        #expect(order([speech(0.6, 0.02), speech(0.35, 0.08), speech(0.1, 0.14)]) == [1, 0, 2], "down a staircase")
+        #expect(order([]) == [])
+    }
+
+    @Test func soundsAreNotGoneTo() {
+        let boom = speech(0.3, 0.3, 1, isRead: false), t = tour([boom])
+        #expect(t.views.count == 2 && near(t.seconds, 2.5 + Cinema.perWord), "only looked at")
+        #expect(tour([boom, speech(0.1, 0.1)]).views.count == 3 && near(tour([boom, speech(0.1, 0.1)]).views[2].start, 2 + Cinema.perWord + Cinema.travel))
+    }
+
+    @Test func aPageWithoutPanelsIsGoneThroughToo() {
+        let t = tour([speech(0.1, 0.1)], CGSize(width: 533, height: 800), page: true)
+        #expect(t.views.count == 3 && t.views[0].shot.zoom == 1.06 && t.views[1].shot == .still && near(t.views[1].start, 3))
+        #expect(tour((0..<90).map { speech(0.1, CGFloat($0) / 100, 30) }).seconds < 121, "never stuck")
+    }
+
+    @Test func goesOnFromTheSamePlace() {
+        let unknown = Cinema.take(panel: CGSize(width: 1000, height: 760), view: view, wholePage: false, rightToLeft: false, pace: 1, speech: nil), found = tour([speech(0.1, 0.1), speech(0.6, 0.6)])
+        #expect(near(unknown.seconds, 2.5 + 12 * Cinema.perWord))
+        #expect(near(found.resume(unknown, at: 1), 1) && near(found.resume(unknown, at: 6), 2), "balloons found late are not passed over")
+        let fast = tour([speech(0.1, 0.1), speech(0.6, 0.6)], pace: 2)
+        #expect(near(fast.resume(found, at: 6), 3) && near(Cinema.Take(still: 4).resume(found, at: 3), 3))
+    }
+
+    @Test func aBalloonBelongsToOnePanel() {
+        let big = CGRect(x: 0, y: 0, width: 1, height: 0.5), inset = CGRect(x: 0.6, y: 0.1, width: 0.3, height: 0.3), low = CGRect(x: 0, y: 0.48, width: 1, height: 0.5), all = [big, inset, low]
+        func owner(_ s: Speech) -> [Int] { all.indices.filter { !Speech.of([s], in: all, $0).isEmpty } }
+        #expect(owner(speech(0.1, 0.1)) == [0] && owner(speech(0.65, 0.2)) == [1] && owner(speech(0.1, 0.42)) == [0] && owner(speech(0.1, 0.46)) == [2])
+        #expect(owner(speech(0.1, 0.99)) == [] && Speech.of([speech(0.1, 0.1)], in: [], 0).isEmpty)
+        let p = Speech.of([speech(0.65, 0.2)], in: all, 1)[0].place
+        #expect(near(p.minX, 0.05 / 0.3) && near(p.minY, 1.0 / 3) && near(p.width, 2.0 / 3))
     }
 
     @Test func aLongPanelStaysLonger() {
@@ -107,7 +150,7 @@ struct CinemaTests {
     @Test func aWholePageEndsShowingAllOfIt() {
         let (a, b) = shots(533, 800, page: true)
         #expect(b == CGRect(x: 333.5, y: 0, width: 533, height: 800) && a.height > b.height)
-        #expect(Cinema.take(panel: .zero, view: view, wholePage: false, rightToLeft: false, seconds: 5) == .init())
+        #expect(Cinema.take(panel: .zero, view: view, wholePage: false, rightToLeft: false, pace: 1, speech: []) == .init(still: 2.5))
     }
 
     // MARK: Glow
@@ -140,6 +183,13 @@ struct CinemaTests {
     }
 
     // MARK: Words
+
+    @Test func twoReadingsOfAPageGoTogether() {
+        func l(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ words: Int) -> PageWords.Line { .init(place: CGRect(x: x, y: y, width: w, height: 0.02), words: words) }
+        var p = PageWords([l(0.1, 0.1, 0.2, 4), l(0.5, 0.1, 0.1, 1)])
+        p.add([l(0.101, 0.101, 0.1, 2), l(0.5, 0.1, 0.3, 5), l(0.1, 0.5, 0.2, 3)])
+        #expect(p.lines == [l(0.1, 0.1, 0.2, 4), l(0.5, 0.1, 0.3, 5), l(0.1, 0.5, 0.2, 3)], "each line once, as much of it as was read")
+    }
 
     @Test func wordsAreCountedInThePanelTheyAreIn() {
         let w = PageWords([.init(place: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.02), words: 4), .init(place: CGRect(x: 0.4, y: 0.1, width: 0.2, height: 0.02), words: 3), .init(place: CGRect(x: 0.1, y: 0.8, width: 0.2, height: 0.02), words: 9)])

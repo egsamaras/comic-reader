@@ -184,20 +184,46 @@ import ComicFixtures
         try await wait("open") { model.comic != nil && !model.isOpening && model.loader?.page(0) != nil }
         if let start = Int(ProcessInfo.processInfo.environment["START"] ?? "") { model.go(to: start) }
         model.play(); model.playback.ticker?.cancel()
-        var all: [Double] = [], words = 0, still = 0.0
+        var all: [Double] = [], words = 0, tours = 0, drawing: (page: Int, context: CGContext)?
+        /// Every stop on its page: the balloon, numbered, and what the window shows then. Lettering that is passed over is red.
+        func sketch(_ image: CGImage, _ n: Int, _ out: String) throws {
+            let k = 1100 / CGFloat(image.height), size = CGSize(width: CGFloat(image.width) * k, height: 1100)
+            if drawing?.page != n {
+                let c = CGContext(data: nil, width: Int(size.width), height: 1100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                c.draw(image, in: CGRect(origin: .zero, size: size)); c.translateBy(x: 0, y: 1100); c.scaleBy(x: 1, y: -1); drawing = (n, c)
+            }
+            guard let c = drawing?.context, let part = model.focus?.part else { return }
+            func box(_ r: CGRect, _ colour: CGColor, _ width: CGFloat) { c.setStrokeColor(colour); c.setLineWidth(width); c.stroke(CGRect(x: r.minX * size.width, y: r.minY * size.height, width: r.width * size.width, height: r.height * size.height)) }
+            box(part, CGColor(red: 0, green: 0.4, blue: 1, alpha: 1), 3)
+            let speech = model.speechInStep ?? [], ordered = Cinema.inOrder(speech.filter(\.isRead), rightToLeft: model.rightToLeft), f = view.viewport.onScreen(part)
+            func onPage(_ r: CGRect) -> CGRect { CGRect(x: part.minX + r.minX * part.width, y: part.minY + r.minY * part.height, width: r.width * part.width, height: r.height * part.height) }
+            for s in speech where !s.isRead { box(onPage(s.place), CGColor(red: 1, green: 0, blue: 0, alpha: 1), 2) }
+            for (i, s) in ordered.enumerated() {
+                let r = onPage(s.place), shot = model.playback.take.views[i + 2].shot
+                box(r, CGColor(red: 0, green: 0.7, blue: 0, alpha: 1), 2)
+                // The window, taken back through the view onto the panel.
+                let w = view.bounds.size, seen = CGRect(x: (-w.width / 2 - shot.x) / shot.zoom + w.width / 2, y: (-w.height / 2 - shot.y) / shot.zoom + w.height / 2, width: w.width / shot.zoom, height: w.height / shot.zoom)
+                box(onPage(CGRect(x: (seen.minX - f.minX) / f.width, y: (seen.minY - f.minY) / f.height, width: seen.width / f.width, height: seen.height / f.height)), CGColor(red: 1, green: 0.6, blue: 0, alpha: 0.6), 1)
+                let p = CGPoint(x: r.minX * size.width, y: r.minY * size.height)
+                c.setFillColor(CGColor(red: 0, green: 0.5, blue: 0, alpha: 1)); c.fill(CGRect(x: p.x - 2, y: p.y - 2, width: 24, height: 24))
+                c.saveGState(); c.translateBy(x: p.x + 3, y: p.y + 17); c.scaleBy(x: 1, y: -1); c.textPosition = .zero
+                CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: "\(i + 1)", attributes: [.font: NSFont.boldSystemFont(ofSize: 18), .foregroundColor: NSColor.white])), c); c.restoreGState()
+            }
+            try Fixtures.encode(c.makeImage()!, as: .jpeg).write(to: URL(fileURLWithPath: out).appendingPathComponent("\(file.deletingPathExtension().lastPathComponent.prefix(12)) \(String(format: "%03d", n + 1)).jpg"))
+        }
         while model.isPlaying, model.page < min(Int(ProcessInfo.processInfo.environment["PAGES"] ?? "") ?? 12, model.pageCount - 1) {
             let page = model.page
-            try await wait("page \(page)") { model.steps != nil && model.playback.words[page] != nil && (model.loader!.page(page) != nil || model.loader!.hasFailed(page)) }
+            try await wait("page \(page)") { model.steps != nil && model.playback.speech[page] != nil && (model.loader!.page(page) != nil || model.loader!.hasFailed(page)) }
             model.tick(0)
-            let lines = model.linesInStep ?? [], stays = model.playback.planned
-            let take = Cinema.take(panel: view.viewport.onScreen(model.focus!.part).size, view: view.bounds.size, wholePage: model.step.index == nil, rightToLeft: false, seconds: stays, lines: lines)
-            all.append(stays); words += lines.map(\.words).reduce(0, +); still += take.holdFirst + take.holdLast
-            print("page \(page + 1) step \(model.step.index.map { "\($0 + 1)" } ?? "whole"): \(lines.map(\.words).reduce(0, +)) words, \(String(format: "%.1f s, zoom %.2f, held %.1f + %.1f", stays, take.from.zoom, take.holdFirst, take.holdLast))")
-            if ProcessInfo.processInfo.environment["START"] != nil { for l in lines { print("    \(l.words) words at \(l.place)") } }
+            let speech = model.speechInStep ?? [], stays = model.playback.planned, take = model.playback.take, stops = take.views.dropFirst(2)
+            let count = speech.map(\.words).reduce(0, +), passed = speech.filter { !$0.isRead }
+            all.append(stays); words += count; tours += stops.count
+            print("page \(page + 1) step \(model.step.index.map { "\($0 + 1)" } ?? "whole"): \(count) words, \(String(format: "%.1f s", stays)), \(stops.count) stops\(stops.map { String(format: " %.1f s x%.2f", $0.end - $0.start, $0.shot.zoom) }.joined())\(passed.isEmpty ? "" : ", \(passed.count) passed over")")
+            if let out = ProcessInfo.processInfo.environment["SNAPSHOTS"], let image = model.loader?.page(page)?.image, model.rotation == .none { try sketch(image, page, out) }
             model.tick(200)
         }
         let sorted = all.sorted(), total = all.reduce(0, +)
-        print("steps \(all.count), \(words) words, \(Int(total)) s in all, middle \(String(format: "%.1f", sorted[sorted.count / 2])), longest \(String(format: "%.1f", sorted.last!)), held still \(Int(still)) s")
+        print("steps \(all.count), \(words) words, \(Int(total)) s in all, middle \(String(format: "%.1f", sorted[sorted.count / 2])), longest \(String(format: "%.1f", sorted.last!)), \(tours) stops")
         let after = try FileManager.default.attributesOfItem(atPath: path)
         #expect(before[.modificationDate] as? Date == after[.modificationDate] as? Date && before[.size] as? Int == after[.size] as? Int, "the comic itself is never touched")
     }
