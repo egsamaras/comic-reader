@@ -104,6 +104,62 @@ import Foundation
         #expect(close(b.place, part(second)) && a.place.midX < 0.47 && b.place.midX > 0.7)
     }
 
+    private func speech(_ image: CGImage, _ l: [CGRect]) -> [Speech] { Balloon.speech(in: image, lines: l.map { .init(place: part($0), words: 4, isSure: true) }) }
+    /// Ovals drawn as one shape: first all outlines, then all paper.
+    private func joined(_ c: CGContext, _ ovals: [CGRect], strip: CGRect? = nil, _ lines: [CGRect]) {
+        c.setStrokeColor(black); c.setLineWidth(8); ovals.forEach { c.strokeEllipse(in: $0) }
+        if let strip { c.stroke(strip) }
+        c.setFillColor(white); ovals.forEach { c.fillEllipse(in: $0) }
+        if let strip { c.fill(strip) }
+        lines.forEach { letters(c, $0, black) }
+    }
+
+    @Test func balloonsThatTouchAreReadOneAfterAnother() throws {
+        // Below and to the right, overlapping; then side by side, joined by a strip.
+        let under = box.offsetBy(dx: 120, dy: 150), underWords = words.map { $0.offsetBy(dx: 120, dy: 150) }
+        let beside = box.offsetBy(dx: 340, dy: 0), besideWords = words.map { $0.offsetBy(dx: 340, dy: 0) }
+        for (second, more, strip) in [(under, underWords, nil), (beside, besideWords, CGRect(x: 590, y: 480, width: 60, height: 20))] {
+            let found = Cinema.inOrder(speech(page { joined($0, [box, second], strip: strip, words + more) }, words + more), rightToLeft: false)
+            try #require(found.count == 2)
+            #expect(found.allSatisfy { $0.words == 12 && $0.hasOutline && $0.isRead })
+            #expect(close(found[0].place, part(box), 0.05) && close(found[1].place, part(second), 0.05))
+        }
+    }
+
+    @Test func aLineReadAcrossTwoBalloonsCountsInBoth() throws {
+        // The lettering of two balloons side by side is often read as one long line.
+        let second = box.offsetBy(dx: 290, dy: 0), long = words.map { CGRect(x: $0.minX, y: $0.minY, width: $0.width + 290, height: $0.height) }
+        let found = speech(page { c in joined(c, [box, second], []); (words + words.map { $0.offsetBy(dx: 290, dy: 0) }).forEach { letters(c, $0, black) } }, long)
+        try #require(found.count == 2)
+        #expect(found.allSatisfy { (5...7).contains($0.words) } && abs(found[0].place.midX - found[1].place.midX) > 0.2)
+    }
+
+    @Test func balloonsWellOverOneAnotherGoByTheirLettering() {
+        // Hardly any waist: it takes a wider space between the lines to make it two.
+        let top = CGRect(x: 300, y: 400, width: 300, height: 210), low = top.offsetBy(dx: 0, dy: 148)
+        func rows(_ y: [CGFloat]) -> [CGRect] { y.map { CGRect(x: 360, y: $0, width: 180, height: 26) } }
+        let apart = rows([440, 472, 504, 612, 644, 676]), even = rows([440, 472, 504, 536, 568, 600, 632, 664])
+        #expect(speech(page { joined($0, [top, low], apart) }, apart).count == 2)
+        #expect(speech(page { joined($0, [top, low], even) }, even).count == 1)
+    }
+
+    @Test func aThickTailDoesNotCutTheLettering() throws {
+        // Two balloons side by side; the first has a thick tail at the top, and a wide space after its first line.
+        let second = box.offsetBy(dx: 290, dy: 20), first = [CGRect(x: 410, y: 415, width: 80, height: 26)] + words.map { $0.offsetBy(dx: 0, dy: 15) }, more = words.map { $0.offsetBy(dx: 290, dy: 20) }
+        let found = Cinema.inOrder(speech(page { joined($0, [box, second], strip: CGRect(x: 400, y: 280, width: 100, height: 140), first + more) }, first + more), rightToLeft: false)
+        try #require(found.count == 2)
+        #expect(found.map(\.words) == [16, 12] && abs(found[0].place.midX - 0.45) < 0.03 && abs(found[1].place.midX - 0.74) < 0.03)
+    }
+
+    @Test func oneBalloonStaysOne() {
+        // Two paragraphs in an oval, a wide caption, and a balloon with a long thick tail.
+        let two = [words[0].offsetBy(dx: 0, dy: -10), words[1].offsetBy(dx: 0, dy: -10), words[2].offsetBy(dx: 0, dy: 20)]
+        #expect(speech(page { oval($0, box, two, paper: white, ink: black) }, two).count == 1)
+        let caption = CGRect(x: 100, y: 300, width: 600, height: 100), line = [CGRect(x: 130, y: 320, width: 540, height: 26), CGRect(x: 130, y: 354, width: 500, height: 26)]
+        #expect(speech(page { c in c.setFillColor(white); c.fill(caption); line.forEach { letters(c, $0, black) } }, line).count == 1)
+        #expect(speech(page { joined($0, [box], strip: CGRect(x: 430, y: 560, width: 40, height: 160), words) }, words).count == 1)
+    }
+
     @Test func aCaptionAtTheEdgeOfThePage() throws {
         let caption = CGRect(x: 0, y: 0, width: 400, height: 90), line = [CGRect(x: 30, y: 30, width: 300, height: 26)]
         let image = page { c in c.setFillColor(CGColor(srgbRed: 1, green: 0.95, blue: 0.7, alpha: 1)); c.fill(caption); letters(c, line[0], black) }

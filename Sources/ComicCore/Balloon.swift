@@ -46,7 +46,8 @@ public struct Balloon: @unchecked Sendable {   // CGImage is immutable
     }
 
     /// All the lettering of a page, put together into balloons and captions. `lines`, and what is returned, are as in the file (0...1, y down).
-    public static func speech(in image: CGImage, lines: [PageWords.Line]) -> [Speech] {
+    /// Balloons that touch are told apart, unless `apart` is false.
+    public static func speech(in image: CGImage, lines: [PageWords.Line], apart: Bool = true) -> [Speech] {
         guard let page = Picture(image) else { return [] }
         let w = CGFloat(page.width), h = CGFloat(page.height)
         var left = lines.filter { $0.words > 0 }.map { l in (place: CGRect(x: l.place.minX * w, y: l.place.minY * h, width: l.place.width * w, height: l.place.height * h), words: l.words, isSure: l.isSure) }.filter { min($0.place.width, $0.place.height) >= 4 }
@@ -55,23 +56,29 @@ public struct Balloon: @unchecked Sendable {   // CGImage is immutable
         var out: [Speech] = []
         left.sort { $0.words > $1.words }   // the surest first
         while let first = left.first {
-            var members = cluster(first.place, left.map(\.place)), box: CGRect?
+            var members = cluster(first.place, left.map(\.place)), box: CGRect?, parts: [Lobe] = []
             for line in members.sorted(by: { $0.width * $0.height > $1.width * $1.height }).prefix(2) {
                 guard let cut = outline(around: line, all, CGPoint(x: line.midX, y: line.midY), page) else { continue }
-                // Two balloons that touch are one shape, and read in one go.
                 members = left.map(\.place).filter { cut.share(of: $0) > 0.5 }
                 if !members.contains(line) { members.append(line) }
                 box = CGRect(x: cut.x, y: cut.y, width: cut.width, height: cut.height).intersection(CGRect(x: 0, y: 0, width: w, height: h))
+                // Balloons that touch are one shape, but are read one after another.
+                if apart { parts = lobes(of: cut, members) }
                 break
             }
-            let own = left.filter { members.contains($0.place) }, words = own.map(\.words).reduce(0, +), t = median(members.map(\.thickness))
+            let own = left.filter { members.contains($0.place) }
             left.removeAll { members.contains($0.place) }
-            let place = box ?? members.dropFirst().reduce(members[0]) { $0.union($1) }.insetBy(dx: -0.7 * t, dy: -0.6 * t)
             guard own.contains(where: \.isSure) else { continue }
-            // Letters much larger than usual are a sound, unless they fill a balloon.
-            let size = t / usual, fills = members.map { $0.width * $0.height }.reduce(0, +) / (place.width * place.height) > 0.2
-            out.append(Speech(place: CGRect(x: place.minX / w, y: place.minY / h, width: place.width / w, height: place.height / h), words: words, line: t / min(place.width, place.height),
-                              hasOutline: box != nil, isRead: box != nil ? size < 2.2 || fills : words > 1 && size < 2.2 && size > 0.45))
+            if parts.isEmpty { parts = [Lobe(box: box, lines: members.map { ($0, 1) })] }
+            for part in parts {
+                let t = median(part.lines.map(\.place.thickness)), all = part.lines.reduce(CGRect.null) { $0.union($1.place) }
+                let words = max(1, Int(own.reduce(0.0) { n, l in n + Double(l.words) * (part.lines.first { $0.place == l.place }?.share ?? 0) }.rounded()))
+                let place = part.box ?? all.insetBy(dx: -0.7 * t, dy: -0.6 * t)
+                // Letters much larger than usual are a sound, unless they fill a balloon.
+                let size = t / usual, fills = part.lines.map { $0.place.width * $0.place.height * $0.share }.reduce(0, +) / (place.width * place.height) > 0.2
+                out.append(Speech(place: CGRect(x: place.minX / w, y: place.minY / h, width: place.width / w, height: place.height / h), words: words, line: t / min(place.width, place.height),
+                                  hasOutline: box != nil, isRead: box != nil ? size < 2.2 || fills : words > 1 && size < 2.2 && size > 0.45))
+            }
         }
         // A sign that was found in pieces lying over one another.
         var i = 0
@@ -164,6 +171,129 @@ public struct Balloon: @unchecked Sendable {   // CGImage is immutable
             for j in stride(from: Int(r.minY), to: Int(r.maxY), by: 2) { for i in stride(from: Int(r.minX), to: Int(r.maxX), by: 2) { all += 1; if has(CGPoint(x: i, y: j)) { n += 1 } } }
             return all == 0 ? 0 : CGFloat(n) / CGFloat(all)
         }
+    }
+
+    /// One of several balloons that touch, or a balloon by itself: where it is, and its lines. A line read right across two of them counts for a share in each.
+    private struct Lobe { var box: CGRect?, lines: [(place: CGRect, share: CGFloat)] }
+
+    /// Takes a shape apart where it narrows between two thick parts that both have lettering, as where two balloons touch or a strip joins them. Empty if it does not.
+    ///
+    /// Each pixel knows how deep inside the shape it is. Going from the deepest outwards, every balloon starts as an island of its own;
+    /// where two meet, they are one balloon if the way between them is nearly as deep as the shallower of the two.
+    private static func lobes(of shape: Shape, _ lines: [CGRect]) -> [Lobe] {
+        guard lines.count > 1 || lines.contains(where: { max($0.width, $0.height) > 6 * $0.thickness }) else { return [] }
+        let w = shape.width + 2, h = shape.height + 2   // an empty border, so that neighbours always exist
+        var deep = [Int32](repeating: 0, count: w * h)
+        for y in 1..<h - 1 { for x in 1..<w - 1 where shape.on[(y - 1) * shape.width + x - 1] {
+            let k = y * w + x
+            deep[k] = min(min(deep[k - 1], deep[k - w]) + 3, min(deep[k - w - 1], deep[k - w + 1]) + 4)
+        } }
+        for y in (1..<h - 1).reversed() { for x in (1..<w - 1).reversed() where deep[y * w + x] > 0 {
+            let k = y * w + x
+            deep[k] = min(deep[k], min(deep[k + 1], deep[k + w]) + 3, min(deep[k + w + 1], deep[k + w - 1]) + 4)
+        } }
+        let most = Int(deep.max() ?? 0)
+        guard most > 0 else { return [] }
+        var order = [[Int]](repeating: [], count: most + 1)
+        for k in deep.indices where deep[k] > 0 { order[Int(deep[k])].append(k) }
+
+        // Balloons lying well over one another have hardly any waist. That is enough only if the lettering agrees.
+        // The clearest waist counts first; the others only if they tell more balloons apart.
+        var best: [Lobe] = []
+        for (narrow, proof) in [(0.7, Proof.none), (0.88, .sides), (0.94, .space)] { if let found = islands(shape, lines, deep, order, narrow: narrow, proof), found.count > best.count { best = found } }
+        return best
+    }
+    /// What the lettering must show: a wider space between the lines of one balloon and the next, every line on its own side of the waist, or nothing.
+    private enum Proof { case space, sides, none }
+
+    /// `narrow`: the way from one balloon into another is at most this deep, compared with the shallower of the two. Nil if there are not several, or the lettering does not show it.
+    private static func islands(_ shape: Shape, _ lines: [CGRect], _ deep: [Int32], _ order: [[Int]], narrow: Double, _ proof: Proof) -> [Lobe]? {
+        let w = shape.width + 2, h = shape.height + 2
+        var of = [Int](repeating: -1, count: w * h), parent: [Int] = [], peak: [Int] = [], meetings: [(Int, Int, Int)] = []
+        func root(_ i: Int) -> Int { var i = i; while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }; return i }
+        for d in (1..<order.count).reversed() { for k in order[d] {
+            var mine = -1, next: (deep: Int32, island: Int) = (-1, -1)   // it belongs where its deepest neighbour does
+            for n in [k - 1, k + 1, k - w, k + w, k - w - 1, k - w + 1, k + w - 1, k + w + 1] where of[n] >= 0 {
+                let r = root(of[n])
+                if deep[n] > next.deep { next = (deep[n], of[n]) }
+                guard mine >= 0, r != mine else { mine = r; continue }
+                let (high, low) = peak[r] > peak[mine] ? (r, mine) : (mine, r)
+                if Double(d) >= narrow * Double(peak[low]) { parent[low] = high } else if !meetings.contains(where: { ($0.0, $0.1) == (high, low) }) { meetings.append((high, low, d)) }
+                mine = high
+            }
+            if mine < 0 { next.island = parent.count; parent.append(next.island); peak.append(d) }
+            of[k] = next.island
+        } }
+
+        /// How much of each line lies in each island, going by the strip along its middle.
+        var across = false
+        func shares() -> [[Int: CGFloat]] {
+            across = false
+            return lines.map { l in
+                let strip = l.width > l.height ? l.insetBy(dx: 0, dy: 0.35 * l.height) : l.insetBy(dx: 0.35 * l.width, dy: 0)
+                var n: [Int: CGFloat] = [:], all: CGFloat = 0
+                for y in Int(strip.minY)...Int(strip.maxY) { for x in Int(strip.minX)...Int(strip.maxX) {
+                    let i = x - shape.x + 1, j = y - shape.y + 1
+                    guard i > 0, j > 0, i < w, j < h, of[j * w + i] >= 0 else { continue }
+                    n[root(of[j * w + i]), default: 0] += 1; all += 1
+                } }
+                if let most = n.values.max(), most < 0.93 * all { across = true }
+                n = n.filter { $0.value > 0.2 * all }   // the end of a line can stick out into the next balloon
+                let kept = n.values.reduce(0, +)
+                return n.mapValues { $0 / kept }
+            }
+        }
+        // A thick part without lettering may have some that was not read. It stays with the balloon it is joined to most closely; the thin ones are tails.
+        var has = Set(shares().flatMap(\.keys))
+        guard has.count > 1 else { return nil }
+        let least = has.map { peak[$0] }.min()!
+        for (a, b, _) in meetings {
+            let (a, b) = (root(a), root(b))
+            guard a != b, has.contains(a) != has.contains(b) else { continue }
+            let (full, empty) = has.contains(a) ? (a, b) : (b, a)
+            if 2 * peak[empty] > least { parent[empty] = full }
+        }
+        var found = shares()
+        has = Set(found.flatMap(\.keys))
+        guard has.count > 1, proof != .sides || !across else { return nil }
+        if proof == .space {
+            // The border between them is often slanted and cuts through lines, so the lines go by the space instead.
+            // A wide space within one balloon, as where a line was not read, does no harm.
+            var taken: [Int] = []
+            for g in paragraphs(lines) {
+                let sum = g.reduce(into: [Int: CGFloat]()) { n, i in for (r, s) in found[i] { n[r, default: 0] += s * lines[i].width } }
+                guard let r = sum.max(by: { $0.value < $1.value })?.key, sum[r]! > 0.65 * sum.values.reduce(0, +) else { return nil }
+                if taken.last != r { taken.append(r) }
+                for i in g { found[i] = [r: 1] }
+            }
+            guard taken.count == has.count, Set(taken) == has else { return nil }
+        }
+        var boxes: [Int: (Int, Int, Int, Int)] = [:]
+        for y in 1..<h - 1 { for x in 1..<w - 1 where of[y * w + x] >= 0 {
+            let r = root(of[y * w + x]), b = boxes[r] ?? (x, y, x, y)
+            boxes[r] = (min(b.0, x), min(b.1, y), max(b.2, x), max(b.3, y))
+        } }
+        return has.sorted().map { r in
+            let b = boxes[r]!
+            let own = zip(lines, found).compactMap { l, s in s[r].map { (place: l, share: $0) } }
+            let all = CGRect(x: shape.x + b.0 - 1, y: shape.y + b.1 - 1, width: b.2 - b.0 + 1, height: b.3 - b.1 + 1)
+            // Not its whole tail, nor the margin of the page if the outline has run out into it. Of a line read across two balloons, only the part in this one.
+            let text = own.reduce(CGRect.null) { $0.union($1.share == 1 ? $1.place : $1.place.intersection(all)) }, t = median(own.map(\.place.thickness))
+            return Lobe(box: all.intersection(text.insetBy(dx: -4 * t, dy: -4 * t)).union(text), lines: own)
+        }
+    }
+
+    /// Lines (by number) below one another, in groups with a clearly wider space between them than between the lines of a group.
+    private static func paragraphs(_ lines: [CGRect]) -> [[Int]] {
+        var rows: [[Int]] = []
+        for i in lines.indices.sorted(by: { lines[$0].midY < lines[$1].midY }) {
+            if let first = rows.last?.first, lines[i].midY - lines[first].midY < 0.5 * min(lines[i].height, lines[first].height) { rows[rows.count - 1].append(i) } else { rows.append([i]) }
+        }
+        let middle = rows.map { r in r.map { lines[$0].midY }.reduce(0, +) / CGFloat(r.count) }, steps = zip(middle.dropFirst(), middle).map { $0 - $1 }.sorted()
+        guard let usual = steps.isEmpty ? nil : min(steps[(steps.count - 1) / 2], 1.3 * median(lines.map(\.height))) else { return rows }
+        var out: [[Int]] = []
+        for (k, r) in rows.enumerated() { if k > 0, middle[k] - middle[k - 1] < 1.35 * usual { out[out.count - 1] += r } else { out.append(r) } }
+        return out
     }
 
     /// Spreads from the lettering through the colour it is printed on, until the outline stops it.

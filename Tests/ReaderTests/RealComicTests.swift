@@ -321,3 +321,38 @@ import ComicFixtures
         print("\(all) panels, \(split) in layers, \(times.isEmpty ? "" : String(format: "middle %.2f s, slowest %.2f s", times[times.count / 2], times.last!))")
     }
 }
+
+/// On demand: TOUCHING="<comic>" (one a line), EVERY and START draw, with SNAPSHOTS, each page on which balloons that touch are told apart: what was one is blue, all others are orange, the parts are green and numbered as they are read. Comics are only read.
+@Suite struct TouchingBalloonTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TOUCHING"] != nil)) func tellsRealBalloonsApart() async throws {
+        let env = ProcessInfo.processInfo.environment, every = Int(env["EVERY"] ?? "") ?? 10, start = Int(env["START"] ?? "") ?? 4
+        var pages = 0, before = 0, after = 0, split = 0, slow = 0.0, time = (one: 0.0, two: 0.0)
+        for path in env["TOUCHING"]!.split(separator: "\n") {
+            let comic = try Comic(url: URL(fileURLWithPath: String(path)))
+            for n in stride(from: start, to: comic.pages.count, by: every) {
+                guard let page = try? comic.source(ofPage: n).decode(scale: { 2200 / $0.height }), let words = await Lettering.readPage(page.image, .none) else { continue }
+                let s = Date(), one = Balloon.speech(in: page.image, lines: words.lines, apart: false), t = Date(), two = Cinema.inOrder(Balloon.speech(in: page.image, lines: words.lines), rightToLeft: false)
+                time.one += t.timeIntervalSince(s); time.two += Date().timeIntervalSince(t); slow = max(slow, Date().timeIntervalSince(t) - t.timeIntervalSince(s)); pages += 1; before += one.count; after += two.count
+                let whole = one.filter { !two.contains($0) }, parts = two.filter { !one.contains($0) }
+                guard !parts.isEmpty || env["ALL"] != nil else { continue }
+                split += whole.count
+                let name = "\(comic.key.prefix(6)) \(String(format: "%04d", n + 1))"
+                print("TOUCHING \(name): \(whole.count) -> \(parts.count), words \(whole.map(\.words)) -> \(parts.map(\.words))")
+                guard let out = env["SNAPSHOTS"] else { continue }
+                let k = 1100 / CGFloat(page.image.height), w = CGFloat(page.image.width) * k
+                let c = CGContext(data: nil, width: Int(w), height: 1100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                c.draw(page.image, in: CGRect(x: 0, y: 0, width: w, height: 1100))
+                func box(_ r: CGRect, _ colour: CGColor, _ line: CGFloat) -> CGRect { let q = CGRect(x: r.minX * w, y: (1 - r.maxY) * 1100, width: r.width * w, height: r.height * 1100); c.setStrokeColor(colour); c.setLineWidth(line); c.stroke(q); return q }
+                for s in two where one.contains(s) { _ = box(s.place, CGColor(red: 1, green: 0.5, blue: 0, alpha: 1), 3) }
+                for s in whole { _ = box(s.place, CGColor(red: 0, green: 0.4, blue: 1, alpha: 1), 5) }
+                for (i, s) in parts.enumerated() {
+                    let q = box(s.place, CGColor(red: 0, green: 0.7, blue: 0, alpha: 1), 2)
+                    c.setFillColor(CGColor(red: 0, green: 0.5, blue: 0, alpha: 1)); c.fill(CGRect(x: q.minX, y: q.maxY - 20, width: 20, height: 20)); c.textPosition = CGPoint(x: q.minX + 4, y: q.maxY - 16)
+                    CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: "\(i + 1)", attributes: [.font: NSFont.boldSystemFont(ofSize: 16), .foregroundColor: NSColor.white])), c)
+                }
+                try Fixtures.encode(c.makeImage()!, as: .jpeg).write(to: URL(fileURLWithPath: out).appendingPathComponent("\(name).jpg"))
+            }
+        }
+        print("TOUCHING \(pages) pages, \(before) balloons before, \(after) after; \(split) taken apart; seconds \(String(format: "%.1f, telling apart %.1f, at most %.2f more on one page", time.one, time.two, slow))")
+    }
+}
