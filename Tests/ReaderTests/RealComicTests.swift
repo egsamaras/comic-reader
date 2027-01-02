@@ -300,6 +300,7 @@ import ComicFixtures
                     all += 1; times.append(Date().timeIntervalSince(s))
                     guard let d else { continue }
                     split += 1
+                    print("page \(n) panel \(i): lifted to \(d.lift)")
                     guard let out = env["SNAPSHOTS"], let was = page.image.cropping(to: CGRect(x: d.part.minX * CGFloat(page.image.width), y: d.part.minY * CGFloat(page.image.height), width: CGFloat(d.back.width), height: CGFloat(d.back.height))) else { continue }
                     let w = d.back.width, h = d.back.height
                     let c = CGContext(data: nil, width: 2 * w + 10, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
@@ -307,7 +308,10 @@ import ComicFixtures
                     c.draw(was, in: CGRect(x: 0, y: 0, width: w, height: h)); c.draw(d.back, in: r)
                     c.saveGState()
                     c.clip(to: CGRect(x: r.minX + d.inside.minX * r.width, y: (1 - d.inside.maxY) * r.height, width: d.inside.width * r.width, height: d.inside.height * r.height))
-                    c.draw(d.front, in: r.insetBy(dx: -0.02 * r.width, dy: -0.02 * r.height)); c.restoreGState()
+                    let z = d.lift, m = CGPoint(x: r.minX + d.middle.x * r.width, y: (1 - d.middle.y) * r.height), f = CGRect(x: m.x - z * (m.x - r.minX), y: m.y - z * m.y, width: z * r.width, height: z * r.height)
+                    let falls = (z - 1) * 0.2 * min(r.width, r.height)
+                    if let s = d.shadow { c.setAlpha(CGFloat(Relief.darkness(.init(zoom: z)))); c.draw(s, in: f.offsetBy(dx: falls * 0.5, dy: -falls)); c.setAlpha(1) }
+                    c.draw(d.front, in: f); c.restoreGState()
                     if let t = d.top { c.draw(t, in: r) }
                     try Fixtures.encode(c.makeImage()!, as: .jpeg).write(to: URL(fileURLWithPath: out).appendingPathComponent("\(env["NAME"] ?? "")\(k)-\(n)-\(i).jpg"))
                 }

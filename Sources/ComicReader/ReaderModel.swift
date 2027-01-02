@@ -101,6 +101,7 @@ final class ReaderModel {
             Task { @MainActor in ReaderModel.shared.message = "Your panel corrections could not be saved.\n\(e.localizedDescription)" }
         }
         recents = RecentList.load(.standard, Prefs.recents)
+        shelf.recents = { [weak self] in self?.recents.items ?? [] }
     }
 
     // MARK: Opening
@@ -180,8 +181,11 @@ final class ReaderModel {
         finder?.pump()
     }
 
-    func reopenLast() {
-        if let found = recents.items.first.flatMap(RecentList.locate) { open(found) } else if !shelf.folders.items.isEmpty { showShelf() }
+    /// The app opens on the comics read last. Without any, and without a bookshelf, it asks for a comic.
+    func start() {
+        guard !recents.items.isEmpty || !shelf.folders.items.isEmpty else { return }
+        shelf.selectFirst()
+        showShelf()
     }
 
     func openRecent(_ item: RecentList.Item) {

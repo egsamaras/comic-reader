@@ -8,9 +8,11 @@ final class Shelf {
     private(set) var folders: AllowedFolders
     /// Folders that could not be read last time.
     private(set) var missing: [AllowedFolders.Item] = []
-    private(set) var sections: [ShelfSection] = []
-    /// Comics started and not finished, the one read last first.
-    private(set) var underWay: [ShelfComic] = []
+    private(set) var titles: [ShelfTitle] = []
+    /// The title whose comics are shown instead of the whole shelf.
+    private var openTitle: ShelfTitle.ID?
+    /// The comics started last, the latest first, wherever they are.
+    private(set) var lastRead: [ShelfComic] = []
     /// True until the folders have been read for the first time.
     private(set) var isLooking = false
     /// Comics whose cover is still to be made.
@@ -18,7 +20,7 @@ final class Shelf {
     private(set) var entries: [String: ShelfEntry] = [:]
     private(set) var records: [String: ComicRecord] = [:]
 
-    var selected: ShelfGrid.Place?
+    private(set) var selected: ShelfGrid.Place?
     /// How many comics stand side by side, as the window is now.
     var columns = 1
 
@@ -28,7 +30,13 @@ final class Shelf {
     @ObservationIgnored private var scopes: [FileScope] = []
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private let covers = NSCache<NSString, CGImage>()
-    static let mostUnderWay = 12
+    /// Comics read before that are not in any of the folders, and permission for them.
+    @ObservationIgnored private var others: [(comic: ShelfComic, scope: FileScope)] = []
+    /// Where to look for those.
+    @ObservationIgnored var recents: () -> [RecentList.Item] = { [] }
+    /// At the start the first comic is chosen, so that Return goes on reading.
+    @ObservationIgnored private var choosesFirst = false
+    static let mostLastRead = 10
 
     init(progress: ProgressStore) {
         self.progress = progress
@@ -53,43 +61,49 @@ final class Shelf {
     // MARK: Reading the folders
 
     private struct Found: Sendable {
-        var scopes: [FileScope] = [], missing: [AllowedFolders.Item] = [], sections: [ShelfSection] = []
+        var scopes: [FileScope] = [], missing: [AllowedFolders.Item] = [], titles: [ShelfTitle] = [], others: [(comic: ShelfComic, scope: FileScope)] = []
         var entries: [String: ShelfEntry] = [:], records: [String: ComicRecord] = [:], unknown: [ShelfComic] = []
     }
 
     func refresh() {
         let before = refreshing
         before?.cancel()
-        let items = folders.items.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, progress = progress, coverFolder = coverFolder, known = store
-        isLooking = sections.isEmpty && !items.isEmpty
+        let items = folders.items.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, recents = recents(), progress = progress, coverFolder = coverFolder, known = store
+        isLooking = titles.isEmpty && !items.isEmpty
         refreshing = Task { [weak self] in
             await before?.value   // one at a time, as both would write the same covers
             if Task.isCancelled { return }
             let store = await Task.detached(priority: .userInitiated) { known ?? ShelfStore(folder: coverFolder) }.value
-            let found = await Task.detached(priority: .userInitiated) { Self.find(items, store, progress) }.value
+            let found = await Task.detached(priority: .userInitiated) { Self.find(items, recents, store, progress) }.value
             guard let self, !Task.isCancelled else { return }
             self.store = store
-            let was = selected.flatMap(comic)   // before anything moves
-            scopes = found.scopes; missing = found.missing; entries = found.entries; records = found.records
-            if sections != found.sections { sections = found.sections }
+            let was = chosen   // before anything moves
+            scopes = found.scopes; others = found.others; missing = found.missing; entries = found.entries; records = found.records
+            if titles != found.titles { titles = found.titles }
             isLooking = false; toDo = found.unknown.count
             arrange(keeping: was)
             await makeCovers(found.unknown, store)
             if Task.isCancelled { return }
             toDo = 0
-            let all = found.sections.flatMap(\.comics), forget = found.missing.isEmpty   // a disk that is not connected is not a reason to forget its comics
+            let all = found.titles.flatMap(\.comics) + found.others.map(\.comic), forget = found.missing.isEmpty   // a disk that is not connected is not a reason to forget its comics
             await Task.detached(priority: .utility) { if forget { store.forget(allBut: all) }; store.save() }.value
         }
     }
 
-    nonisolated private static func find(_ items: [AllowedFolders.Item], _ store: ShelfStore, _ progress: ProgressStore) -> Found {
-        var f = Found(), seen: Set<String> = []
+    nonisolated private static func find(_ items: [AllowedFolders.Item], _ recents: [RecentList.Item], _ store: ShelfStore, _ progress: ProgressStore) -> Found {
+        var f = Found(), seen: Set<String> = [], folders: [ShelfSection] = []
         for item in items {
             guard let scope = AllowedFolders.locate(item), !scope.url.pathComponents.contains(".Trash"), let sections = try? ShelfScan.sections(in: scope.url) else { f.missing.append(item); continue }
             f.scopes.append(scope)
-            f.sections += sections.filter { seen.insert($0.id).inserted }   // one chosen folder can be inside another
+            folders += sections.filter { seen.insert($0.id).inserted }   // one chosen folder can be inside another
         }
-        for c in f.sections.flatMap(\.comics) {
+        f.titles = ShelfTitle.sort(folders)
+        let shelved = folders.flatMap(\.comics), known = Set(shelved.map(\.id))
+        f.others = recents.compactMap { r in
+            guard !known.contains(r.path), let scope = RecentList.locate(r), !known.contains(scope.url.path) else { return nil }
+            return ShelfScan.comic(at: scope.url).map { ($0, scope) }
+        }
+        for c in shelved + f.others.map(\.comic) {
             guard let e = store.entry(c) else { if !c.isInCloud { f.unknown.append(c) }; continue }
             f.entries[c.id] = e
             if let key = e.key { f.records[key] = progress.load(key) }
@@ -112,35 +126,61 @@ final class Shelf {
                 done += 1
                 if Task.isCancelled { continue }
                 entries[id] = entry; toDo = max(0, toDo - 1)
-                if let key = entry.key, let record { records[key] = record; arrange(keeping: selected.flatMap(comic)) }
+                if let key = entry.key, let record { records[key] = record; arrange(keeping: chosen) }
                 if done % 25 == 0 { Task.detached(priority: .utility) { store.save() } }
             }
         }
     }
 
-    /// Works out the "Continue Reading" row, keeping whatever is selected.
-    private func arrange(keeping was: ShelfComic?) {
-        let wasUnderWay = selected?.section == 0
+    /// Works out the "Last Read" row, keeping whatever is selected.
+    private func arrange(keeping was: (item: Item, inFirst: Bool)?) {
+        if inside == nil { openTitle = nil }
         var seen: Set<String> = []
-        underWay = Array(sections.flatMap(\.comics).compactMap { c in record(c).flatMap { $0.isUnderWay ? (c, $0.lastRead) : nil } }
-            .sorted { $0.1 > $1.1 }.filter { seen.insert(entries[$0.0.id]?.key ?? $0.0.id).inserted }.map(\.0).prefix(Self.mostUnderWay))
-        if selected != nil { selected = was.flatMap { place(of: $0, underWay: wasUnderWay) } }
+        lastRead = Array((titles.flatMap(\.comics) + others.map(\.comic)).compactMap { c in record(c).flatMap { $0.isStarted ? (c, $0.lastRead) : nil } }
+            .sorted { $0.1 > $1.1 }.filter { seen.insert(entries[$0.0.id]?.key ?? $0.0.id).inserted }.map(\.0).prefix(Self.mostLastRead))
+        if let was { selected = place(of: was.item.id, inFirst: was.inFirst) }
+        else if choosesFirst, selected == nil, !lastRead.isEmpty { selected = .init(0, 0); choosesFirst = false }
     }
 
     // MARK: What the screen shows
 
+    /// What stands in one place: a comic, or all those of one title.
+    enum Item: Identifiable {
+        case comic(ShelfComic), title(ShelfTitle)
+        var id: String { switch self { case .comic(let c): c.id; case .title(let t): "title " + t.id } }
+        init(_ t: ShelfTitle) { let all = t.comics; self = all.count == 1 ? .comic(all[0]) : .title(t) }
+    }
+
     func record(_ c: ShelfComic) -> ComicRecord? { entries[c.id]?.key.flatMap { records[$0] } }
-    /// The first row is always "Continue Reading", even when empty.
-    private var rows: [[ShelfComic]] { [underWay] + sections.map(\.comics) }
-    func comic(_ p: ShelfGrid.Place) -> ShelfComic? { let r = rows; return r.indices.contains(p.section) && r[p.section].indices.contains(p.item) ? r[p.section][p.item] : nil }
-    private func place(of c: ShelfComic, underWay first: Bool) -> ShelfGrid.Place? {
-        let r = rows
-        for s in r.indices where first || s > 0 { if let i = r[s].firstIndex(where: { $0.id == c.id }) { return .init(s, i) } }
-        return first ? nil : place(of: c, underWay: true)
+    /// The title that is open, if one is.
+    var inside: ShelfTitle? { openTitle.flatMap { id in titles.first { $0.id == id && $0.comics.count > 1 } } }
+    /// On the whole shelf the first row is always "Last Read", even when empty.
+    private var rows: [[Item]] { inside.map { $0.sections.map { $0.comics.map(Item.comic) } } ?? [lastRead.map(Item.comic), titles.map(Item.init)] }
+    func item(_ p: ShelfGrid.Place) -> Item? { let r = rows; return r.indices.contains(p.section) && r[p.section].indices.contains(p.item) ? r[p.section][p.item] : nil }
+    private var chosen: (item: Item, inFirst: Bool)? { selected.flatMap { p in item(p).map { ($0, p.section == 0) } } }
+    private func place(of id: String, inFirst: Bool) -> ShelfGrid.Place? {
+        let all = rows.enumerated().compactMap { s, r in r.firstIndex { $0.id == id }.map { ShelfGrid.Place(s, $0) } }
+        return inFirst ? all.first : all.last
     }
     func select(_ move: ShelfGrid.Move) {
-        let grid = ShelfGrid(rows.enumerated().map { ($1.count, $0 == 0 ? max(1, $1.count) : columns) })
+        choosesFirst = false
+        let grid = ShelfGrid(rows.map { ($0.count, columns) })
         selected = selected.map { grid.move($0, move) } ?? grid.first
+    }
+    func selectFirst() { selected = nil; choosesFirst = true }
+
+    /// Shows the comics of one title, and chooses the one to read next.
+    func open(_ t: ShelfTitle) {
+        openTitle = t.id
+        let all = t.comics, next = all.first { record($0)?.isUnderWay == true } ?? all.first { record($0)?.isFinished != true } ?? all.first
+        selected = next.flatMap { place(of: $0.id, inFirst: false) }
+    }
+    /// Back to the whole shelf. False when it is already shown.
+    @discardableResult func closeTitle() -> Bool {
+        guard let t = inside else { return false }
+        openTitle = nil
+        selected = place(of: Item(t).id, inFirst: false)
+        return true
     }
 
     func cachedCover(_ key: String) -> CGImage? { covers.object(forKey: key as NSString) }
@@ -153,7 +193,7 @@ final class Shelf {
     }
 
     /// Permission for a comic on the shelf (App Store version only).
-    func scope(for c: ShelfComic) -> FileScope? { scopes.first { c.url.path.hasPrefix($0.url.path + "/") } }
+    func scope(for c: ShelfComic) -> FileScope? { scopes.first { c.url.path.hasPrefix($0.url.path + "/") } ?? others.first { $0.comic.id == c.id }?.scope }
 }
 
 extension ReaderModel {

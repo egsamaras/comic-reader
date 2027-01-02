@@ -249,19 +249,22 @@ final class PageView: NSView {
         light()
     }
     /// The planned views as (time, place), counted from when the step became the current one.
-    private func keys(_ place: (Int) -> CATransform3D) -> [(TimeInterval, CATransform3D)] {
+    private func keys<V>(_ place: (Int) -> V) -> [(TimeInterval, V)] {
         take.views.enumerated().flatMap { n, v in (v.end > v.start ? [v.start, v.end] : [v.end]).map { (ReaderModel.glide + $0, place(n)) } }
     }
     /// Sends a layer through a plan of (time, place), from where it is `spent` seconds into it.
     private func move(_ l: CALayer, from now: CATransform3D, _ plan: [(TimeInterval, CATransform3D)], _ spent: TimeInterval, _ total: TimeInterval) {
+        quietly { l.transform = plan.last!.1 }
+        l.add(along("transform", from: now, plan, spent, total), forKey: "drift")
+    }
+    private func along<V>(_ path: String, from now: V, _ plan: [(TimeInterval, V)], _ spent: TimeInterval, _ total: TimeInterval) -> CAAnimation {
         let keys = [(spent, now)] + plan.filter { $0.0 > spent }
-        let a = CAKeyframeAnimation(keyPath: "transform")
+        let a = CAKeyframeAnimation(keyPath: path)
         a.values = keys.map(\.1)
         a.keyTimes = keys.map { NSNumber(value: ($0.0 - spent) / (total - spent)) }
         a.timingFunctions = keys.dropFirst().map { _ in CAMediaTimingFunction(name: .easeInEaseOut) }
         a.duration = total - spent
-        quietly { l.transform = plan.last!.1 }
-        l.add(a, forKey: "drift")
+        return a
     }
 
     // MARK: Depth
@@ -291,19 +294,29 @@ final class PageView: NSView {
     private func moveRelief() {
         guard let r = relief else { return }
         let total = model.playback.planned, spent = min(model.playback.spent, total - 0.1), f = onScreen(r)
-        move(r.front, from: r.front.presentation()?.transform ?? r.front.transform, keys { r.transform(Cinema.nearer($0, of: take, panel: f.size), on: f) }, spent, total)
+        func shot(_ n: Int) -> Cinema.Shot { Cinema.nearer(n, of: take, panel: f.size, lift: r.lift) }
+        move(r.front, from: r.front.presentation()?.transform ?? r.front.transform, keys { r.transform(shot($0), on: f) }, spent, total)
+        move(r.shadow, from: r.shadow.presentation()?.transform ?? r.shadow.transform, keys { r.shadowTransform(shot($0), on: f) }, spent, total)
+        let dark = keys { Relief.darkness(shot($0)) }
+        r.shadow.add(along("opacity", from: r.shadow.presentation()?.opacity ?? r.shadow.opacity, dark, spent, total), forKey: "dark")
+        quietly { r.shadow.opacity = dark.last!.1 }
     }
     /// Puts what was in front back in its place, and then takes the layers away.
     private func lower(over seconds: TimeInterval) {
         guard let r = relief else { return }
         relief = nil; leaving.append(r)
-        let back = CABasicAnimation(keyPath: "transform"), fade = CABasicAnimation(keyPath: "opacity")
-        back.fromValue = r.front.presentation()?.transform ?? r.front.transform; back.toValue = CATransform3DIdentity
-        back.duration = seconds * 0.7; back.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        func settle(_ l: CALayer, _ path: String, _ from: Any, _ to: Any, _ key: String) {
+            let a = CABasicAnimation(keyPath: path)
+            a.fromValue = from; a.toValue = to; a.duration = seconds * 0.7; a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            l.add(a, forKey: key)
+        }
+        let front = r.front.presentation() ?? r.front, shadow = r.shadow.presentation() ?? r.shadow, lay = (front.transform, shadow.transform, shadow.opacity), fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = r.layer.presentation()?.opacity ?? 1; fade.toValue = 0
         fade.duration = seconds * 0.3; fade.beginTime = CACurrentMediaTime() + seconds * 0.7; fade.fillMode = .backwards
-        quietly { r.front.transform = CATransform3DIdentity; r.layer.opacity = 0 }
-        r.front.add(back, forKey: "drift")
+        quietly { r.front.transform = CATransform3DIdentity; r.shadow.transform = CATransform3DIdentity; r.shadow.opacity = 0; r.layer.opacity = 0 }
+        settle(r.front, "transform", lay.0, CATransform3DIdentity, "drift")
+        settle(r.shadow, "transform", lay.1, CATransform3DIdentity, "drift")
+        settle(r.shadow, "opacity", lay.2, Float(0), "dark")
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { r.layer.removeFromSuperlayer(); self?.leaving.removeAll { $0 === r } } }
         r.layer.add(fade, forKey: "fade")
@@ -839,7 +852,13 @@ final class PageView: NSView {
     /// While the bookshelf is in front, no key reaches the comic behind it.
     private func shelfKey(_ event: NSEvent) -> Bool {
         let shelf = model.shelf
-        func open() { if let c = shelf.selected.flatMap(shelf.comic) { keyIsSpent = true; model.openFromShelf(c) } }
+        func open() {
+            switch shelf.selected.flatMap(shelf.item) {
+            case .comic(let c): keyIsSpent = true; model.openFromShelf(c)
+            case .title(let t): if !event.isARepeat { keyIsSpent = true; shelf.open(t) }
+            case nil: break
+            }
+        }
         switch event.specialKey {
         case .rightArrow: shelf.select(.right); return true
         case .leftArrow: shelf.select(.left); return true
@@ -853,7 +872,7 @@ final class PageView: NSView {
         case "b": model.closeShelf()
         case "\u{1b}":
             if model.message != nil { model.message = nil } else if model.helpVisible { model.helpVisible = false }
-            else if model.comic != nil { model.closeShelf() } else if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
+            else if shelf.closeTitle() {} else if model.comic != nil { model.closeShelf() } else if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
         case "f": if !event.isARepeat { window?.toggleFullScreen(nil) }
         case "?", "/": model.helpVisible.toggle()
         default: return false

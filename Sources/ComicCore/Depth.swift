@@ -16,6 +16,12 @@ public struct Depth: @unchecked Sendable {   // CGImage is immutable
     public let front: CGImage
     /// The balloons and captions, which stay on the page so they are easy to read; nil without any.
     public let top: CGImage?
+    /// The soft shadow of what stands in front. Not part of the drawing, so it is seen only while the front is lifted off the page.
+    public var shadow: CGImage?
+    /// The middle of what stands in front, as a part of `part`. Enlarged from there it covers the place it was cut from.
+    public var middle = CGPoint(x: 0.5, y: 0.5)
+    /// How much larger it can become before it hides lettering, or too much shows that had to be made up.
+    public var lift: CGFloat = Cinema.lift
 
     /// Takes a panel apart, or returns nil where that would not look right.
     ///
@@ -83,8 +89,36 @@ public struct Depth: @unchecked Sendable {   // CGImage is immutable
         if any, let cut = balloons.image, let t = Pixels.canvas(panel.width, panel.height) { t.clip(to: whole, mask: cut); t.draw(panel, in: whole); top = t.makeImage() }
         guard let front = f.makeImage(), let back = b.makeImage() else { return nil }
         let sx = 1 / CGFloat(w), sy = 1 / CGFloat(h)
+        var mass = 0.0, mx = 0.0, my = 0.0
+        for y in 0..<h { for x in 0..<w { let v = Double(m.v[y * w + x]); mass += v; mx += v * Double(x); my += v * Double(y) } }
+        let middle = mass > 0 ? CGPoint(x: (mx / mass + 0.5) / Double(w), y: (my / mass + 0.5) / Double(h)) : CGPoint(x: 0.5, y: 0.5)
+        // What could be hidden is lettering that is not in a balloon; balloons are kept on top.
+        let loose = lines.filter { l in part.contains(CGPoint(x: l.midX, y: l.midY)) && !known.contains { $0.contains(CGPoint(x: l.midX, y: l.midY)) } }.map { l in
+            CGRect(x: (l.minX - part.minX) / part.width * CGFloat(w), y: (l.minY - part.minY) / part.height * CGFloat(h), width: l.width / part.width * CGFloat(w), height: l.height / part.height * CGFloat(h)) }
+        func stands(_ x: Double, _ y: Double) -> Int? {
+            let x = Int(x.rounded()), y = Int(y.rounded())
+            return x >= 0 && y >= 0 && x < w && y < h && m.v[y * w + x] > 0.5 ? y * w + x : nil
+        }
+        let cx = Double(middle.x) * Double(w), cy = Double(middle.y) * Double(h)
+        func isGood(_ z: Double) -> Bool {
+            func below(_ x: Int, _ y: Int) -> Int? { stands(cx + (Double(x) - cx) / z, cy + (Double(y) - cy) / z) }
+            for l in loose {
+                var hidden = 0, all = 0
+                for y in stride(from: max(0, Int(l.minY)), to: min(h, Int(l.maxY)), by: 2) { for x in stride(from: max(0, Int(l.minX)), to: min(w, Int(l.maxX)), by: 2) {
+                    all += 1; if m.v[y * w + x] <= 0.5, below(x, y) != nil { hidden += 1 }
+                } }
+                if hidden * 12 > all { return false }
+            }
+            var madeUp = 0
+            for y in stride(from: edge.top, to: h - edge.bottom, by: 2) { for x in stride(from: edge.left, to: w - edge.right, by: 2) where wide.v[y * w + x] <= 0.02 {
+                if let i = below(x, y) { if wide.v[i] > 0.02 { madeUp += 1 } } else if m.v[y * w + x] > 0.5 { madeUp += 1 }
+            } }
+            return madeUp * 4 * 1000 < n * 12
+        }
+        let lift = [Double(Cinema.lift), 1.075, 1.06].first(where: isGood) ?? 1.05   // less would hardly be seen, and it is for a moment only
+        let shadow = Pixels.image(m.softened(steps(7)).v.map { SIMD4(0, 0, 0, $0) }, w, h)
         return Depth(part: part, inside: CGRect(x: CGFloat(edge.left) * sx, y: CGFloat(edge.top) * sy, width: CGFloat(w - edge.left - edge.right) * sx, height: CGFloat(h - edge.top - edge.bottom) * sy),
-                     back: back, front: front, top: top)
+                     back: back, front: front, top: top, shadow: shadow, middle: middle, lift: CGFloat(lift))
     }
 
     /// Paints where nothing is known from what is round it, coarse to fine. Each colour is multiplied by how well it is known (the fourth number).
@@ -134,6 +168,22 @@ public struct Depth: @unchecked Sendable {   // CGImage is immutable
                 var to = vImage_Buffer(data: b.baseAddress!, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: 4 * w)
                 vImageMax_PlanarF(&from, &to, nil, 0, 0, side, side, vImage_Flags(kvImageNoFlags))
             } }
+            return out
+        }
+        /// Blurred: twice the mean of `r` steps to either side, along and then down. Past the edge it goes on as at the edge.
+        func softened(_ r: Int) -> Grey {
+            var out = self
+            func run(_ start: Int, _ step: Int, _ count: Int, _ line: inout [Float]) {
+                for i in 0..<count { line[i] = out.v[start + i * step] }
+                var sum = Float(0)
+                for i in -r...r { sum += line[min(max(i, 0), count - 1)] }
+                for i in 0..<count {
+                    out.v[start + i * step] = sum / Float(2 * r + 1)
+                    sum += line[min(i + r + 1, count - 1)] - line[max(i - r, 0)]
+                }
+            }
+            var line = [Float](repeating: 0, count: max(w, h))
+            for _ in 0..<2 { for y in 0..<h { run(y * w, 1, w, &line) }; for x in 0..<w { run(x, w, h, &line) } }
             return out
         }
         var image: CGImage? {

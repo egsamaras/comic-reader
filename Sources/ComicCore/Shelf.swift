@@ -31,25 +31,34 @@ public struct ShelfComic: Identifiable, Hashable, Sendable {
     }
 }
 
-/// The comics of one folder, in Finder's order.
+/// Some of the comics on the shelf, in Finder's order: those of one folder, or of one series.
 public struct ShelfSection: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
+    /// The name of the folder inside the chosen one; nil for the chosen one itself.
+    public var folder: String?
     public var comics: [ShelfComic]
+    public init(id: String, title: String, folder: String? = nil, comics: [ShelfComic]) { self.id = id; self.title = title; self.folder = folder; self.comics = comics }
 }
 
 public enum ShelfScan {
+    private static let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
+
+    /// A comic by itself, wherever it is. Nil when it is not there.
+    public static func comic(at u: URL) -> ShelfComic? { (try? u.resourceValues(forKeys: keys)).map { comic(u, $0) } }
+    private static func comic(_ u: URL, _ v: URLResourceValues) -> ShelfComic {
+        ShelfComic(url: u, size: v.fileSize ?? 0, modified: v.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0, isInCloud: v.isUbiquitousItem == true && v.ubiquitousItemDownloadingStatus == .notDownloaded)
+    }
+
     /// Every comic in a folder and the folders inside it, one section for each folder that holds any.
     /// Only .cbz, .cbr and .cb7 files are looked at; nothing is opened. Throws when the folder itself cannot be read.
     public static func sections(in root: URL) throws -> [ShelfSection] {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
         do { _ = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) } catch { throw ComicError.noPermission }
         guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, _ in true }) else { throw ComicError.noPermission }
         var folders: [String: [ShelfComic]] = [:]
         for case let u as URL in walk where Neighbours.isComic(u) {
             guard let v = try? u.resourceValues(forKeys: keys), v.isRegularFile == true else { continue }
-            let away = v.isUbiquitousItem == true && v.ubiquitousItemDownloadingStatus == .notDownloaded
-            folders[u.deletingLastPathComponent().path, default: []].append(ShelfComic(url: u, size: v.fileSize ?? 0, modified: v.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0, isInCloud: away))
+            folders[u.deletingLastPathComponent().path, default: []].append(comic(u, v))
         }
         let base = root.resolvingSymlinksInPath().path
         func inside(_ path: String) -> String {
@@ -58,6 +67,7 @@ public enum ShelfScan {
         }
         return folders.map { path, comics in
             ShelfSection(id: path, title: ([root.lastPathComponent] + inside(path).split(separator: "/").map(String.init)).joined(separator: " › "),
+                         folder: inside(path).split(separator: "/").last.map(String.init),
                          comics: comics.sorted { $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending })
         }.sorted { NaturalOrder.precedes(inside($0.id), inside($1.id)) }
     }
@@ -168,7 +178,9 @@ public struct ShelfGrid: Equatable, Sendable {
 }
 
 public extension ComicRecord {
-    /// Opened and read past its first page, but not to the end.
+    /// Read past its first page.
+    var isStarted: Bool { page > 0 || finished == true }
+    /// Started, but not read to the end.
     var isUnderWay: Bool { page > 0 && !isFinished }
     /// 0...1
     var progress: Double { pageCount > 0 ? min(1, Double(page + 1) / Double(pageCount)) : 0 }

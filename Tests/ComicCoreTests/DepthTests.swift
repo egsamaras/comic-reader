@@ -68,6 +68,18 @@ import ComicFixtures
         #expect(front(390, 225)[3] > 200 && front(390, 225)[1] < 80, "the figure goes on under the balloon, without the balloon's white: \(front(390, 225))")
     }
 
+    @Test func itIsLiftedAsFarAsLooksGood() throws {
+        func split(_ mask: CGRect, lines: [CGRect] = []) throws -> Depth { try #require(Depth.split(Self.draw(balloon: false), part: Self.unit(Self.panel), lines: lines.map(Self.unit), subject: Self.mask(mask))) }
+        let d = try split(Self.figure), p = Self.panel
+        #expect(d.lift == Cinema.lift, "one figure covers its own place as it grows")
+        #expect(abs(p.minX + d.middle.x * p.width - Self.figure.midX) < 3 && abs(p.minY + d.middle.y * p.height - Self.figure.midY) < 8, "\(d.middle)")
+        #expect(try split(Self.figure, lines: [CGRect(x: 300, y: 184, width: 250, height: 12)]).lift < Cinema.lift, "lettering just over its head, in no balloon, is not hidden")
+        #expect(try split(Self.figure, lines: [CGRect(x: 120, y: 130, width: 100, height: 12)]).lift == Cinema.lift, "far enough away")
+        let shade = Look(try #require(d.shadow)), k = 600 / d.shadow!.width
+        #expect(shade(100 + 325 / k, 100 + 250 / k)[3] > 240 && shade(100 + 60 / k, 100 + 100 / k)[3] == 0, "dark behind the figure, clear elsewhere")
+        let rim = shade(100 + 250 / k, 100 + 250 / k)[3]; #expect(rim > 80 && rim < 175, "soft at its edge: \(rim)")
+    }
+
     @Test func theFrameStays() throws {
         // The figure reaches over the bottom of the frame.
         let d = try #require(Depth.split(Self.draw(balloon: false), part: Self.unit(Self.panel), subject: Self.mask(CGRect(x: 350, y: 200, width: 150, height: 300))))
@@ -91,10 +103,11 @@ import ComicFixtures
     @Test func theFrontMovesALittleMoreThanThePage() {
         let near = Cinema.take(panel: CGSize(width: 900, height: 600), view: CGSize(width: 950, height: 640), wholePage: false, rightToLeft: false, pace: 1, speech: [])
         #expect(Cinema.nearer(0, of: near, panel: CGSize(width: 900, height: 600)) == .still, "starts as it was drawn")
-        #expect(Cinema.nearer(1, of: near, panel: CGSize(width: 900, height: 600)) == .init(zoom: 1.04))
+        #expect(Cinema.nearer(1, of: near, panel: CGSize(width: 900, height: 600)) == .init(zoom: Cinema.lift))
         let size = CGSize(width: 1400, height: 400), long = Cinema.take(panel: size, view: CGSize(width: 1440, height: 900), wholePage: false, rightToLeft: false, pace: 1, speech: []), n = Cinema.nearer(1, of: long, panel: size)
-        #expect(long.views[1].shot.x < long.views[0].shot.x && n.x < 0 && n.x >= -28 && n.y == 0, "what is nearer passes faster: \(n)")
+        #expect(long.views[1].shot.x < long.views[0].shot.x && n.x < 0 && n.x >= -42 && n.y == 0, "what is nearer passes faster: \(n)")
         let talk = Cinema.take(panel: size, view: CGSize(width: 1440, height: 900), wholePage: false, rightToLeft: false, pace: 1, speech: [.init(place: CGRect(x: 0.1, y: 0.1, width: 0.1, height: 0.2), words: 5, line: 0.3)])
-        #expect(talk.views.indices.map { Cinema.nearer($0, of: talk, panel: size).zoom } == [1, 1.04, 1], "back in its place at the balloon")
+        #expect(talk.views.indices.map { Cinema.nearer($0, of: talk, panel: size).zoom } == [1, Cinema.lift, 1], "back in its place at the balloon")
+        #expect(Cinema.nearer(1, of: long, panel: size, lift: 1.05).zoom == 1.05 && abs(Cinema.nearer(1, of: long, panel: size, lift: 1.05).x) < abs(n.x), "less where less is good")
     }
 }

@@ -33,9 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Give a file passed at launch the chance to arrive before falling back to the last comic.
+        // Give a file passed at launch the chance to arrive before showing what was read last.
         DispatchQueue.main.async { [self] in
-            if !openedSomething { ReaderModel.shared.reopenLast() }
+            if !openedSomething { ReaderModel.shared.start() }
         }
         Lettering.prepare()
     }

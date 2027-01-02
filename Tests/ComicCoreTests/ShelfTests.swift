@@ -66,6 +66,35 @@ import ComicFixtures
         #expect(all.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
     }
 
+    @Test func namesGiveTheTitleAndTheSeries() {
+        for (name, title, series) in [
+            ("Night Ferry 001 (2012) (Digital) (X-Y)", "Night Ferry", "Night Ferry"), ("Night Ferry - Low Water 012 (2012)", "Night Ferry", "Night Ferry - Low Water"),
+            ("Night Ferry +100 - Fog 004 (2018) (Digital)cbr", "Night Ferry +100", "Night Ferry +100 - Fog"), ("Night Ferry - The Long Way Home v4 c24 - THE END! (2014)", "Night Ferry", "Night Ferry - The Long Way Home"),
+            ("Harbour 01 (of 7) [A Publisher]", "Harbour", "Harbour"), ("Harbour 013 - The Trial -- The Key (2014)", "Harbour", "Harbour"), ("Harbour v01 The First Night", "Harbour", "Harbour"),
+            ("Lamps - Book 03 (2010)", "Lamps", "Lamps"), ("Lamps_Vol._2_(fan-made)", "Lamps", "Lamps"), ("Lamps Volume 4", "Lamps", "Lamps"), ("Lamps #7", "Lamps", "Lamps"), ("Lamps 12", "Lamps", "Lamps"), ("Lamps 1.5", "Lamps", "Lamps"),
+            ("Big Collection - Red Door - Again (2025)", "Big Collection", "Big Collection"), ("100 Lanterns 005", "100 Lanterns", "100 Lanterns"), ("Station 2099 01", "Station 2099", "Station 2099"),
+            ("Y - The Last Lamp Omnibus", "Y", "Y"), ("The 7 Lamps of Spring", "The 7 Lamps of Spring", "The 7 Lamps of Spring"), ("Self-Made 3", "Self-Made", "Self-Made"), ("52 001", "52", "52"),
+        ] { let n = SeriesName(name); #expect(n?.title == title && n?.series == series, "\(name): \(n.map { "\($0)" } ?? "nil")") }
+        for name in ["001", "12 - The Key", "Chapter 3", "v02", "#4", "(Digital)"] { #expect(SeriesName(name) == nil, "\(name)") }
+        #expect(SeriesName.key("The Lamp-Keeper's Tale") == SeriesName.key("lamp-keepers TALE") && SeriesName.key("S.E.A.") == SeriesName.key("SEA"))
+        #expect(SeriesName.key("Salt & Sand") == SeriesName.key("Salt and Sand") && SeriesName.key("Sea") != SeriesName.key("Sea +100") && SeriesName.key("The") == "the" && SeriesName.key("Été") == "ete")
+    }
+
+    @Test func comicsOfOneTitleStandTogether() {
+        func section(_ id: String, _ folder: String?, _ names: [String]) -> ShelfSection { ShelfSection(id: id, title: id, folder: folder, comics: names.map { ShelfComic(url: URL(fileURLWithPath: "/\(id)/\($0).cbz"), size: 1, modified: 1) }) }
+        let all = ShelfTitle.sort([
+            section("a", nil, ["Night Ferry - Low Water 10", "Night Ferry - Low Water 9", "Night Ferry 002", "Night Ferry - Extra (1994)", "The Harbour 2 (2010)", "Lone Lamp v01 (2026) (Digital)", "7"]),
+            section("b", "More", ["Harbour 1 (2009)", "Night Ferry 001", "The Harbour 10"]), section("c", "Salt (1991)", ["1", "2", "10"]),
+        ])
+        #expect(all.map(\.title) == ["7", "Lone Lamp v01 (2026)", "Night Ferry", "Salt", "The Harbour"])
+        #expect(all.map { $0.sections.map { $0.comics.map(\.title) } } == [[["7"]], [["Lone Lamp v01 (2026)"]], [["Night Ferry - Extra (1994)", "Night Ferry 001", "Night Ferry 002"], ["Night Ferry - Low Water 9", "Night Ferry - Low Water 10"]], [["1", "2", "10"]], [["Harbour 1 (2009)", "The Harbour 2 (2010)", "The Harbour 10"]]])
+        #expect(all[2].sections.map(\.title) == ["Night Ferry", "Night Ferry - Low Water"])
+        #expect(Set(all.map(\.id)).count == all.count && ShelfTitle.sort([]).isEmpty)
+        // The same file name in two folders: both are there, always in the same order.
+        let twice = ShelfTitle.sort([section("x", nil, ["Sea 1"]), section("y", nil, ["Sea 1"])])
+        #expect(twice.count == 1 && twice[0].comics.map(\.id) == ["/x/Sea 1.cbz", "/y/Sea 1.cbz"])
+    }
+
     @Test func arrowsMoveThroughRowsAndSections() {
         // A row of 3, nothing, then 8 in rows of 5.
         let g = ShelfGrid([(3, 3), (0, 5), (8, 5)])
@@ -80,6 +109,7 @@ import ComicFixtures
 
     @Test func underWayMeansStartedAndNotFinished() {
         func r(_ page: Int, finished: Bool? = nil) -> ComicRecord { ComicRecord(lastKnownName: "a", page: page, pageName: "p", pageCount: 10, fitMode: .page, zoom: 1, finished: finished) }
+        #expect(!r(0).isStarted && r(4).isStarted && r(0, finished: true).isStarted)
         #expect(!r(0).isUnderWay && r(4).isUnderWay && !r(9).isUnderWay && !r(8, finished: true).isUnderWay)
         #expect(r(4).progress == 0.5 && r(9).progress == 1)
     }

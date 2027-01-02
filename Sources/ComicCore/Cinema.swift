@@ -141,14 +141,16 @@ public enum Cinema {
         return out
     }
 
+    /// How much larger what stands in front becomes, at most.
+    public static let lift: CGFloat = 1.09
     /// How far what stands in front has moved on the page in one of the views of a take, as it looks before the view itself is enlarged:
     /// at first not at all, so that the panel starts as it was drawn; then a little towards the reader, and along with the view.
     /// At the balloons it is back in its place: seen from so near, what was painted in behind it would show.
-    public static func nearer(_ n: Int, of take: Take, panel: CGSize) -> Shot {
+    public static func nearer(_ n: Int, of take: Take, panel: CGSize, lift: CGFloat = lift) -> Shot {
         guard n == 1, take.views.count > 1 else { return .still }
-        let from = take.views[0].shot, now = take.views[1].shot, most = 0.02 * max(panel.width, panel.height)
-        func along(_ a: CGFloat, _ b: CGFloat) -> CGFloat { min(max((b - a) / now.zoom * 0.05, -most), most) }
-        return Shot(zoom: 1.04, x: along(from.x, now.x), y: along(from.y, now.y))
+        let from = take.views[0].shot, now = take.views[1].shot, k = (lift - 1) / (Self.lift - 1), most = 0.03 * k * max(panel.width, panel.height)
+        func along(_ a: CGFloat, _ b: CGFloat) -> CGFloat { min(max((b - a) / now.zoom * 0.08 * k, -most), most) }
+        return Shot(zoom: lift, x: along(from.x, now.x), y: along(from.y, now.y))
     }
 
     // MARK: Glow

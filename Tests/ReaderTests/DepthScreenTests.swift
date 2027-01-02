@@ -55,7 +55,7 @@ extension PanelModeTests {
         try await playRobots(rotation: turn)
         #expect(model.playback.depths.map(\.page) == [0, 0] || model.playback.depths.count == 1)
         let r = try #require(view.relief, "the first panel in layers")
-        #expect(lies(r, onPanel: 0) && model.playback.take.views.count == 3 && r.front.transform.m11 == 1, "ends in its place, at the balloon: \(r.layer.frame)")
+        #expect(lies(r, onPanel: 0) && model.playback.take.views.count == 3 && r.front.transform.m11 == 1 && r.shadow.opacity == 0, "ends in its place, at the balloon: \(r.layer.frame)")
         #expect(r.front.contents != nil && r.layer.sublayers!.last!.contents != nil, "the balloon is kept apart")
         snapshot("depth \(turn == 0 ? "upright" : "turned")")
 
@@ -63,7 +63,7 @@ extension PanelModeTests {
         #expect(model.playback.depths.count == 2, "the next panel is ready before its turn")
         model.tick(200)
         let next = try #require(view.relief)
-        #expect(at == "0.1" && next !== r && lies(next, onPanel: 1) && next.front.transform.m11 == 1.04)
+        #expect(at == "0.1" && next !== r && lies(next, onPanel: 1) && next.front.transform.m11 == next.lift && next.lift >= 1.05 && next.shadow.opacity > 0.5)
         try await wait("the first to go") { r.layer.superlayer == nil }
         model.pause()
         #expect(view.relief == nil && model.playback.depths.isEmpty)
@@ -94,12 +94,13 @@ extension PanelModeTests {
             }
         }
         model.pause()
+        let lift = r.lift
         print(seen.map { String(format: "%.2f:%.4f/%.2f", $0.at, $0.zoom, $0.shows) }.joined(separator: " "))
         #expect(seen.filter { $0.at < 0.6 }.allSatisfy { $0.zoom == 1 && $0.shows < 0.01 }, "the view comes to rest on the panel first")
-        #expect((seen.map(\.zoom).max() ?? 0) > 1.039 && seen.count > 40)
-        for (a, b) in zip(seen, seen.dropFirst()) where b.at - a.at < 0.08 { #expect(abs(b.zoom - a.zoom) < 0.012, "no jump at \(b.at)") }
+        #expect((seen.map(\.zoom).max() ?? 0) > lift - 0.001 && seen.count > 40)
+        for (a, b) in zip(seen, seen.dropFirst()) where b.at - a.at < 0.08 { #expect(abs(b.zoom - a.zoom) < 0.025, "no jump at \(b.at)") }
         let leaving = try #require(left), gone = seen.filter { $0.at > leaving && $0.shows < 0.95 }
-        #expect(seen.contains { $0.at > leaving && $0.zoom > 1.005 && $0.zoom < 1.035 }, "on its way back")
+        #expect(seen.contains { $0.at > leaving && $0.zoom > 1.005 && $0.zoom < lift - 0.005 }, "on its way back")
         #expect(!gone.isEmpty && gone.allSatisfy { $0.zoom < 1.001 }, "back in its place before it fades")
         #expect(r.layer.superlayer == nil)
     }
